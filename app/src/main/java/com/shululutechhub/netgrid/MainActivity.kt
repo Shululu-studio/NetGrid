@@ -10,42 +10,41 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SignalCellularAlt
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.shululutechhub.netgrid.ui.screens.AnalyticsScreen
 import com.shululutechhub.netgrid.ui.screens.DevicesScreen
 import com.shululutechhub.netgrid.ui.screens.OverviewScreen
 import com.shululutechhub.netgrid.ui.screens.PairingScreen
-import com.shululutechhub.netgrid.ui.theme.NetGridTheme
-import com.shululutechhub.netgrid.ui.theme.NgBackground
-import com.shululutechhub.netgrid.ui.theme.NgElevated
-import com.shululutechhub.netgrid.ui.theme.NgQualityExcellent
-import com.shululutechhub.netgrid.ui.theme.NgSurface
-import com.shululutechhub.netgrid.ui.theme.NgTextMuted
+import com.shululutechhub.netgrid.ui.theme.*
+import com.shululutechhub.netgrid.viewmodel.NetGridUiState
 import com.shululutechhub.netgrid.viewmodel.NetGridViewModel
 
 private enum class NetGridTab(val label: String, val icon: ImageVector) {
-    Overview("Overview", Icons.Default.Speed),
+    Overview("Overview", Icons.Default.Home),
     Devices("Devices", Icons.Default.Devices),
     Analytics("Analytics", Icons.Default.BarChart),
     Pairing("Pairing", Icons.Default.Link)
@@ -85,7 +84,7 @@ class MainActivity : ComponentActivity() {
 
     private fun showFallbackError(message: String) {
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(AndroidColor.parseColor("#111318"))
+            setBackgroundColor(AndroidColor.parseColor("#0D1117"))
             setPadding(32, 64, 32, 32)
         }
         val tv = TextView(this).apply {
@@ -121,20 +120,30 @@ private fun NetGridApp(viewModel: NetGridViewModel) {
 
     Scaffold(
         containerColor = NgBackground,
+        topBar = {
+            NetGridSharedHeader(
+                state = state,
+                onRefreshClick = { viewModel.refreshLocalTelemetry(forceIsp = true) },
+                onSearchClick = { currentTab = NetGridTab.Devices }
+            )
+        },
         bottomBar = {
-            NavigationBar(containerColor = NgSurface) {
+            NavigationBar(
+                containerColor = NgSurface,
+                tonalElevation = 0.dp
+            ) {
                 NetGridTab.entries.forEach { tab ->
                     NavigationBarItem(
                         selected = currentTab == tab,
                         onClick = { currentTab = tab },
                         icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label, maxLines = 1) },
+                        label = { Text(tab.label, maxLines = 1, fontSize = 11.sp) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = NgQualityExcellent,
                             selectedTextColor = NgQualityExcellent,
                             unselectedIconColor = NgTextMuted,
                             unselectedTextColor = NgTextMuted,
-                            indicatorColor = NgElevated
+                            indicatorColor = Color.Transparent
                         )
                     )
                 }
@@ -145,8 +154,7 @@ private fun NetGridApp(viewModel: NetGridViewModel) {
             when (currentTab) {
                 NetGridTab.Overview -> OverviewScreen(
                     state = state,
-                    onStartSpeedTest = { viewModel.startSpeedTest() },
-                    onRefresh = { viewModel.refreshLocalTelemetry(forceIsp = true) }
+                    onStartSpeedTest = { viewModel.startSpeedTest() }
                 )
                 NetGridTab.Devices -> DevicesScreen(
                     state = state,
@@ -162,9 +170,90 @@ private fun NetGridApp(viewModel: NetGridViewModel) {
                     onPairConnect = { viewModel.completePairing() },
                     onStartPairing = { viewModel.startPairing() },
                     onSyncStatus = { viewModel.syncAgentStatus() },
+                    onScanDevices = { viewModel.refreshDevices() },
                     onUnpair = { viewModel.unpair() }
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun NetGridSharedHeader(
+    state: NetGridUiState,
+    onRefreshClick: () -> Unit,
+    onSearchClick: () -> Unit
+) {
+    val isWifi = state.wifiFactors.localIp.contains(".") &&
+        state.wifiFactors.ssid != "Not Connected"
+    val networkLabel = if (isWifi) state.wifiFactors.ssid else state.cellularFactors.carrierName
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(NgBackground)
+            .statusBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(NgElevated)
+                    .border(1.5.dp, NgQualityPoor.copy(alpha = 0.85f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Person,
+                    contentDescription = "Profile",
+                    tint = NgTextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onRefreshClick() }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = if (isWifi) Icons.Default.Wifi else Icons.Default.SignalCellularAlt,
+                    contentDescription = "Network",
+                    tint = if (state.ispInfo.isOnline) NgQualityGood else NgTextMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = networkLabel,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = NgTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(
+                onClick = onSearchClick,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = "Search",
+                    tint = NgTextSecondary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+        HorizontalDivider(color = NgBorder.copy(alpha = 0.6f), thickness = 1.dp)
     }
 }
