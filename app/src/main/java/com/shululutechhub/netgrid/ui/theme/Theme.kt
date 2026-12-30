@@ -10,20 +10,21 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-val NgBackground = Color(0xFF111318)
-val NgSurface = Color(0xFF191D26)
-val NgElevated = Color(0xFF202633)
-val NgBorder = Color(0xFF2A3140)
+val NgBackground = Color(0xFF0D1117)
+val NgSurface = Color(0xFF161B22)
+val NgElevated = Color(0xFF1E242E)
+val NgBorder = Color(0xFF28313E)
 
 val NgTextPrimary = Color(0xFFF4F6FA)
-val NgTextSecondary = Color(0xFFA7AFBC)
-val NgTextMuted = Color(0xFF778191)
+val NgTextSecondary = Color(0xFF9CA3AF)
+val NgTextMuted = Color(0xFF6B7280)
 
 val NgQualityExcellent = Color(0xFF3B82F6)
-val NgQualityGood = Color(0xFF4ADE80)
-val NgQualityFair = Color(0xFFFACC15)
+val NgQualityGood = Color(0xFF22C55E)
+val NgQualityFair = Color(0xFFF59E0B)
 val NgQualityWeak = Color(0xFFFB923C)
 val NgQualityPoor = Color(0xFFEF4444)
+val NgCyanAccent = Color(0xFF22D3EE)
 
 private val NetGridDarkScheme = darkColorScheme(
     primary = NgQualityExcellent,
