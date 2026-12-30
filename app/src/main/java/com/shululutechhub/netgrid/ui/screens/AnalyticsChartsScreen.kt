@@ -6,13 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,7 +17,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -97,84 +92,55 @@ fun AnalyticsScreen(state: NetGridUiState) {
     val mobileCount = devices.count { it.type.equals("Mobile", true) || it.type.equals("Phone", true) }
     val laptopCount = devices.count { it.type.equals("Laptop", true) }
     val desktopCount = devices.count { it.type.equals("Desktop", true) || it.type.equals("PC", true) }
-    val iotCount = devices.count { it.type.equals("IoT", true) || it.type.equals("Other", true) }
+    val iotCount = devices.count { it.type.equals("IoT", true) || it.type.equals("Other", true) || it.type.equals("Router", true) }
     val blockedCount = devices.count { it.status.equals("Blocked", true) }
     val hasRealDevices = devices.isNotEmpty()
 
     val donutSlices = remember(devices) {
         if (hasRealDevices) {
             listOf(
-                Triple("Mobile", mobileCount, Color(0xFF2563EB)),
-                Triple("Laptop", laptopCount, Color(0xFF22D3EE)),
-                Triple("Desktop", desktopCount, Color(0xFF22C55E)),
-                Triple("IoT", iotCount, Color(0xFFF97316)),
-                Triple("Blocked", blockedCount, Color(0xFFEF4444))
+                Triple("Mobile", mobileCount, NgQualityExcellent),
+                Triple("Laptop", laptopCount, NgCyanAccent),
+                Triple("Desktop", desktopCount, NgQualityGood),
+                Triple("IoT", iotCount, NgQualityWeak),
+                Triple("Blocked", blockedCount, NgQualityPoor)
             )
         } else {
             listOf(
-                Triple("Mobile", 5, Color(0xFF2563EB)),
-                Triple("Laptop", 3, Color(0xFF22D3EE)),
-                Triple("Desktop", 2, Color(0xFF22C55E)),
-                Triple("IoT", 1, Color(0xFFF97316)),
-                Triple("Blocked", 1, Color(0xFFEF4444))
+                Triple("Mobile", 2, NgQualityExcellent),
+                Triple("Laptop", 1, NgCyanAccent),
+                Triple("Desktop", 1, NgQualityGood),
+                Triple("IoT", 1, NgQualityWeak),
+                Triple("Blocked", 0, NgQualityPoor)
             )
         }
     }
-    val totalDevices = if (hasRealDevices) devices.size else 12
+    val totalDevices = if (hasRealDevices) devices.size else 5
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(NgBackground)
             .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        contentPadding = PaddingValues(vertical = 16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(vertical = 12.dp)
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Analytics & Telemetry",
-                        fontSize = 23.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = NgTextPrimary
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "Live Network Insights",
-                        fontSize = 13.sp,
-                        color = NgTextSecondary
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Default.MoreHoriz,
-                    contentDescription = "Options",
-                    tint = NgTextSecondary,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-        }
-
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = NgSurface),
                 border = BorderStroke(1.dp, NgBorder),
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(14.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Candlestick OHLC + MA(5) + Bar",
-                        fontSize = 17.sp,
+                        text = "Speed Trend",
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = NgTextPrimary
                     )
@@ -189,7 +155,12 @@ fun AnalyticsScreen(state: NetGridUiState) {
                         OhlcStat("C:", "${format1(selected.close)}M")
                     }
 
-                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "MA(5)",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = NgQualityWeak
+                    )
 
                     val maxVal = (candles.maxOfOrNull { it.high } ?: 50f) * 1.08f
                     val minVal = ((candles.minOfOrNull { it.low } ?: 10f) * 0.90f).coerceAtLeast(0f)
@@ -198,45 +169,8 @@ fun AnalyticsScreen(state: NetGridUiState) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(220.dp)
+                            .height(210.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .width(56.dp)
-                                .fillMaxHeight()
-                                .padding(bottom = 36.dp),
-                            verticalArrangement = Arrangement.SpaceBetween,
-                            horizontalAlignment = Alignment.End
-                        ) {
-                            val steps = 4
-                            for (i in 0..steps) {
-                                val v = maxVal - (span * i / steps)
-                                if (i == 1) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(Color(0xFF3B5B9A))
-                                            .padding(horizontal = 5.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(
-                                            text = "${format1(selected.high)}M",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
-                                        )
-                                    }
-                                } else {
-                                    Text(
-                                        text = "${format1(v)}M",
-                                        fontSize = 11.sp,
-                                        color = NgTextSecondary
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.width(8.dp))
-
                         Canvas(
                             modifier = Modifier
                                 .weight(1f)
@@ -251,39 +185,26 @@ fun AnalyticsScreen(state: NetGridUiState) {
                         ) {
                             val count = candles.size.coerceAtLeast(1)
                             val stepX = size.width / count
-                            val candleAreaH = size.height * 0.76f
-                            val volumeTopY = size.height * 0.80f
-                            val volumeMaxH = size.height * 0.20f
+                            val candleAreaH = size.height * 0.74f
+                            val volumeTopY = size.height * 0.79f
+                            val volumeMaxH = size.height * 0.21f
                             val maxVol = (candles.maxOfOrNull { it.volume } ?: 10f).coerceAtLeast(1f)
 
-                            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+                            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
 
-                            for (i in 0..4) {
-                                val gy = (candleAreaH * i) / 4f
+                            for (i in 0..3) {
+                                val gy = (candleAreaH * i) / 3f
                                 drawLine(
                                     color = NgBorder.copy(alpha = 0.65f),
                                     start = Offset(0f, gy),
                                     end = Offset(size.width, gy),
-                                    strokeWidth = 1.5f,
+                                    strokeWidth = 1.2f,
                                     pathEffect = dashEffect
                                 )
                             }
 
-                            val selHighY = candleAreaH - ((selected.high - minVal) / span) * candleAreaH
-                            drawLine(
-                                color = NgTextSecondary.copy(alpha = 0.55f),
-                                start = Offset(0f, selHighY),
-                                end = Offset(size.width, selHighY),
-                                strokeWidth = 1.5f,
-                                pathEffect = dashEffect
-                            )
-
                             val maPath = Path()
                             var selectedMaPoint = Offset.Zero
-
-                            val cyanUp = Color(0xFF0EA5E9)
-                            val orangeDown = Color(0xFFF97316)
-                            val volBlue = Color(0xFF0284C7)
 
                             candles.forEachIndexed { idx, c ->
                                 val cx = idx * stepX + stepX / 2f
@@ -293,16 +214,16 @@ fun AnalyticsScreen(state: NetGridUiState) {
                                 val yClose = candleAreaH - ((c.close - minVal) / span) * candleAreaH
 
                                 val isUp = c.close >= c.open
-                                val color = if (isUp) cyanUp else orangeDown
+                                val color = if (isUp) NgQualityGood else NgQualityPoor
 
                                 drawLine(
                                     color = color,
                                     start = Offset(cx, yHigh),
                                     end = Offset(cx, yLow),
-                                    strokeWidth = 2.5f
+                                    strokeWidth = 2.2f
                                 )
 
-                                val bodyW = (stepX * 0.55f).coerceIn(4f, 14f)
+                                val bodyW = (stepX * 0.56f).coerceIn(4f, 13f)
                                 val top = minOf(yOpen, yClose)
                                 val bodyH = abs(yClose - yOpen).coerceAtLeast(4f)
                                 drawRoundRect(
@@ -314,7 +235,7 @@ fun AnalyticsScreen(state: NetGridUiState) {
 
                                 val barH = (c.volume / maxVol) * volumeMaxH
                                 drawRoundRect(
-                                    color = volBlue.copy(alpha = 0.85f),
+                                    color = NgQualityExcellent.copy(alpha = 0.7f),
                                     topLeft = Offset(cx - bodyW / 2f, volumeTopY + (volumeMaxH - barH)),
                                     size = Size(bodyW, barH),
                                     cornerRadius = CornerRadius(2f, 2f)
@@ -332,38 +253,52 @@ fun AnalyticsScreen(state: NetGridUiState) {
 
                             val selX = selectedIndex * stepX + stepX / 2f
                             drawLine(
-                                color = orangeDown.copy(alpha = 0.8f),
+                                color = NgTextMuted.copy(alpha = 0.7f),
                                 start = Offset(selX, 0f),
                                 end = Offset(selX, size.height),
-                                strokeWidth = 2f,
+                                strokeWidth = 1.5f,
                                 pathEffect = dashEffect
                             )
 
                             drawPath(
                                 path = maPath,
-                                color = orangeDown,
-                                style = Stroke(width = 3.5f, cap = StrokeCap.Round)
+                                color = NgQualityWeak,
+                                style = Stroke(width = 3f, cap = StrokeCap.Round)
                             )
 
                             drawCircle(
-                                color = Color(0xFF3B82F6).copy(alpha = 0.35f),
-                                radius = 12f,
+                                color = NgTextPrimary,
+                                radius = 5f,
                                 center = selectedMaPoint
                             )
-                            drawCircle(
-                                color = Color.White,
-                                radius = 6f,
-                                center = selectedMaPoint
-                            )
+                        }
+
+                        Spacer(Modifier.width(8.dp))
+
+                        Column(
+                            modifier = Modifier
+                                .width(44.dp)
+                                .fillMaxHeight()
+                                .padding(bottom = 44.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            for (i in 0..3) {
+                                val v = maxVal - (span * i / 3f)
+                                Text(
+                                    text = "${format1(v)}M",
+                                    fontSize = 10.sp,
+                                    color = NgTextMuted
+                                )
+                            }
                         }
                     }
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 64.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(end = 52.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         val labelIndices = listOf(
                             0,
@@ -374,28 +309,12 @@ fun AnalyticsScreen(state: NetGridUiState) {
                         ).distinct().sorted()
 
                         labelIndices.forEach { idx ->
-                            val isSel = idx == selectedIndex
-                            if (isSel) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(Color(0xFF3B5B9A))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        text = candles[idx].label,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = candles[idx].label,
-                                    fontSize = 11.sp,
-                                    color = NgTextSecondary
-                                )
-                            }
+                            Text(
+                                text = candles[idx].label,
+                                fontSize = 10.sp,
+                                color = if (idx == selectedIndex) NgTextPrimary else NgTextMuted,
+                                fontWeight = if (idx == selectedIndex) FontWeight.Bold else FontWeight.Normal
+                            )
                         }
                     }
                 }
@@ -407,17 +326,17 @@ fun AnalyticsScreen(state: NetGridUiState) {
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = NgSurface),
                 border = BorderStroke(1.dp, NgBorder),
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(14.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Device Categories",
-                        fontSize = 17.sp,
+                        text = "Device Mix",
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = NgTextPrimary
                     )
@@ -425,19 +344,19 @@ fun AnalyticsScreen(state: NetGridUiState) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 6.dp),
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.size(165.dp)
+                            modifier = Modifier.size(150.dp)
                         ) {
                             Canvas(modifier = Modifier.fillMaxSize().padding(14.dp)) {
                                 val sum = donutSlices.sumOf { it.second }.coerceAtLeast(1)
-                                val stroke = Stroke(width = 34f, cap = StrokeCap.Butt)
+                                val stroke = Stroke(width = 30f, cap = StrokeCap.Butt)
                                 var startAngle = -90f
-                                val gapDegrees = 4f
+                                val gapDegrees = 3f
 
                                 donutSlices.forEach { (_, count, color) ->
                                     if (count > 0) {
@@ -457,33 +376,33 @@ fun AnalyticsScreen(state: NetGridUiState) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     text = "$totalDevices",
-                                    fontSize = 30.sp,
+                                    fontSize = 26.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = NgTextPrimary
                                 )
                                 Text(
                                     text = "Devices",
-                                    fontSize = 13.sp,
+                                    fontSize = 12.sp,
                                     color = NgTextSecondary
                                 )
                             }
                         }
 
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             donutSlices.forEach { (name, _, color) ->
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(11.dp)
-                                            .clip(CircleShape)
+                                            .size(10.dp)
+                                            .clip(RoundedCornerShape(2.dp))
                                             .background(color)
                                     )
                                     Text(
                                         text = name,
-                                        fontSize = 14.sp,
+                                        fontSize = 13.sp,
                                         color = NgTextPrimary,
                                         fontWeight = FontWeight.Medium
                                     )
