@@ -1,121 +1,56 @@
 package com.shululutechhub.netgrid.ui.screens
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.shululutechhub.netgrid.models.LanDevice
 import com.shululutechhub.netgrid.ui.theme.*
 import com.shululutechhub.netgrid.viewmodel.NetGridUiState
-import kotlin.math.abs
-import kotlin.math.roundToInt
-
-private data class CandlePoint(
-    val label: String,
-    val open: Float,
-    val high: Float,
-    val low: Float,
-    val close: Float,
-    val volume: Float
-)
 
 @Composable
-fun AnalyticsScreen(state: NetGridUiState) {
-    val candles = remember(state.speedHistory) {
-        if (state.speedHistory.size >= 4) {
-            val rev = state.speedHistory.reversed()
-            rev.mapIndexed { idx, item ->
-                val prev = if (idx > 0) rev[idx - 1].downloadMbps.toFloat() else (item.downloadMbps.toFloat() * 0.92f)
-                val close = item.downloadMbps.toFloat().coerceAtLeast(1f)
-                val open = prev.coerceAtLeast(1f)
-                val high = maxOf(open, close) * 1.12f
-                val low = (minOf(open, close) * 0.88f).coerceAtLeast(0.5f)
-                val label = item.timestamp.take(5).ifBlank { "T${idx + 1}" }
-                CandlePoint(label, open, high, low, close, (item.uploadMbps.toFloat() + close * 0.35f))
-            }
-        } else {
-            listOf(
-                CandlePoint("11-30", 32.0f, 38.5f, 29.0f, 33.5f, 18f),
-                CandlePoint("12-01", 33.5f, 39.0f, 31.0f, 32.0f, 16f),
-                CandlePoint("12-02", 32.0f, 36.5f, 30.0f, 34.0f, 20f),
-                CandlePoint("12-03", 34.0f, 37.5f, 31.5f, 33.0f, 15f),
-                CandlePoint("12-04", 33.0f, 40.0f, 32.0f, 37.5f, 28f),
-                CandlePoint("12-05", 37.5f, 41.0f, 34.0f, 35.0f, 24f),
-                CandlePoint("12-06", 35.0f, 39.5f, 30.0f, 31.0f, 14f),
-                CandlePoint("12-07", 31.0f, 34.0f, 28.0f, 30.5f, 12f),
-                CandlePoint("12-08", 30.5f, 33.5f, 27.0f, 29.0f, 11f),
-                CandlePoint("12-09", 29.0f, 32.0f, 26.5f, 28.5f, 10f),
-                CandlePoint("12-10", 28.5f, 31.5f, 25.5f, 29.5f, 15f),
-                CandlePoint("12-11", 29.5f, 35.0f, 27.0f, 32.5f, 22f),
-                CandlePoint("12-12", 32.5f, 37.0f, 29.5f, 31.0f, 26f),
-                CandlePoint("12-13", 31.0f, 34.0f, 28.0f, 29.8f, 13f),
-                CandlePoint("12-14", 29.8f, 33.0f, 27.5f, 31.5f, 17f),
-                CandlePoint("12-15", 31.5f, 35.5f, 28.5f, 32.0f, 19f),
-                CandlePoint("12-16", 32.0f, 36.0f, 29.0f, 33.0f, 23f),
-                CandlePoint("12-17", 33.0f, 35.5f, 30.5f, 31.5f, 18f),
-                CandlePoint("12-18", 31.5f, 41.0f, 31.0f, 38.5f, 34f),
-                CandlePoint("12-19", 38.5f, 42.0f, 36.0f, 39.5f, 30f),
-                CandlePoint("12-20", 39.5f, 43.0f, 36.5f, 37.0f, 27f),
-                CandlePoint("12-21", 37.0f, 41.5f, 35.0f, 38.0f, 29f),
-                CandlePoint("12-22", 38.0f, 41.0f, 36.0f, 39.5f, 31f),
-                CandlePoint("12-23", 39.5f, 42.5f, 37.0f, 38.5f, 35f),
-                CandlePoint("12-24", 38.5f, 45.0f, 37.5f, 43.0f, 42f),
-                CandlePoint("12-25", 43.0f, 46.0f, 39.5f, 41.0f, 38f)
-            )
-        }
+fun PairingScreen(
+    state: NetGridUiState,
+    onEndpointChange: (String) -> Unit,
+    onCodeChange: (String) -> Unit,
+    onPairConnect: () -> Unit,
+    onStartPairing: () -> Unit,
+    onSyncStatus: () -> Unit,
+    onScanDevices: () -> Unit,
+    onUnpair: () -> Unit
+) {
+    val context = LocalContext.current
+    var selectedMode by remember { mutableStateOf("Wi-Fi") }
+    var reverseSort by remember { mutableStateOf(false) }
+    var showEndpointEditor by remember { mutableStateOf(false) }
+
+    val sortedDevices = remember(state.devices, reverseSort) {
+        if (reverseSort) state.devices.reversed() else state.devices
     }
 
-    var selectedIndex by remember(candles) { mutableIntStateOf((candles.size / 2).coerceIn(0, candles.lastIndex)) }
-    val selected = candles[selectedIndex.coerceIn(0, candles.lastIndex)]
-
-    val devices = state.devices
-    val mobileCount = devices.count { it.type.equals("Mobile", true) || it.type.equals("Phone", true) }
-    val laptopCount = devices.count { it.type.equals("Laptop", true) }
-    val desktopCount = devices.count { it.type.equals("Desktop", true) || it.type.equals("PC", true) }
-    val iotCount = devices.count { it.type.equals("IoT", true) || it.type.equals("Other", true) || it.type.equals("Router", true) }
-    val blockedCount = devices.count { it.status.equals("Blocked", true) }
-    val hasRealDevices = devices.isNotEmpty()
-
-    val donutSlices = remember(devices) {
-        if (hasRealDevices) {
-            listOf(
-                Triple("Mobile", mobileCount, NgQualityExcellent),
-                Triple("Laptop", laptopCount, NgCyanAccent),
-                Triple("Desktop", desktopCount, NgQualityGood),
-                Triple("IoT", iotCount, NgQualityWeak),
-                Triple("Blocked", blockedCount, NgQualityPoor)
-            )
-        } else {
-            listOf(
-                Triple("Mobile", 2, NgQualityExcellent),
-                Triple("Laptop", 1, NgCyanAccent),
-                Triple("Desktop", 1, NgQualityGood),
-                Triple("IoT", 1, NgQualityWeak),
-                Triple("Blocked", 0, NgQualityPoor)
-            )
+    fun openSystemSettings(action: String) {
+        try {
+            context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
         }
     }
-    val totalDevices = if (hasRealDevices) devices.size else 5
 
     LazyColumn(
         modifier = Modifier
@@ -130,193 +65,206 @@ fun AnalyticsScreen(state: NetGridUiState) {
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = NgSurface),
                 border = BorderStroke(1.dp, NgBorder),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(12.dp)
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(4.dp)
                 ) {
-                    Text(
-                        text = "Speed Trend",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = NgTextPrimary
+                    ModeToggleItem(
+                        label = "Wi-Fi",
+                        icon = Icons.Default.Wifi,
+                        selected = selectedMode == "Wi-Fi",
+                        onClick = { selectedMode = "Wi-Fi" },
+                        modifier = Modifier.weight(1f)
                     )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        OhlcStat("O:", "${format1(selected.open)}M")
-                        OhlcStat("H:", "${format1(selected.high)}M")
-                        OhlcStat("L:", "${format1(selected.low)}M")
-                        OhlcStat("C:", "${format1(selected.close)}M")
-                    }
-
-                    Text(
-                        text = "MA(5)",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = NgQualityWeak
+                    ModeToggleItem(
+                        label = "Bluetooth",
+                        icon = Icons.Default.Bluetooth,
+                        selected = selectedMode == "Bluetooth",
+                        onClick = { selectedMode = "Bluetooth" },
+                        modifier = Modifier.weight(1f)
                     )
+                }
+            }
+        }
 
-                    val maxVal = (candles.maxOfOrNull { it.high } ?: 50f) * 1.08f
-                    val minVal = ((candles.minOfOrNull { it.low } ?: 10f) * 0.90f).coerceAtLeast(0f)
-                    val span = (maxVal - minVal).coerceAtLeast(1f)
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(210.dp)
+        if (selectedMode == "Bluetooth") {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = NgSurface),
+                    border = BorderStroke(1.dp, NgBorder),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Canvas(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .pointerInput(candles) {
-                                    detectTapGestures { offset ->
-                                        val step = size.width / candles.size.coerceAtLeast(1)
-                                        val idx = (offset.x / step).toInt().coerceIn(0, candles.lastIndex)
-                                        selectedIndex = idx
-                                    }
-                                }
+                        Text("Bluetooth Pairing", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
+                        Text(
+                            "Scan and pair nearby Bluetooth devices directly from Android Bluetooth settings.",
+                            fontSize = 12.sp,
+                            color = NgTextSecondary
+                        )
+                        Button(
+                            onClick = { openSystemSettings(Settings.ACTION_BLUETOOTH_SETTINGS) },
+                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = NgQualityExcellent)
                         ) {
-                            val count = candles.size.coerceAtLeast(1)
-                            val stepX = size.width / count
-                            val candleAreaH = size.height * 0.74f
-                            val volumeTopY = size.height * 0.79f
-                            val volumeMaxH = size.height * 0.21f
-                            val maxVol = (candles.maxOfOrNull { it.volume } ?: 10f).coerceAtLeast(1f)
-
-                            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-
-                            for (i in 0..3) {
-                                val gy = (candleAreaH * i) / 3f
-                                drawLine(
-                                    color = NgBorder.copy(alpha = 0.65f),
-                                    start = Offset(0f, gy),
-                                    end = Offset(size.width, gy),
-                                    strokeWidth = 1.2f,
-                                    pathEffect = dashEffect
-                                )
-                            }
-
-                            val maPath = Path()
-                            var selectedMaPoint = Offset.Zero
-
-                            candles.forEachIndexed { idx, c ->
-                                val cx = idx * stepX + stepX / 2f
-                                val yHigh = candleAreaH - ((c.high - minVal) / span) * candleAreaH
-                                val yLow = candleAreaH - ((c.low - minVal) / span) * candleAreaH
-                                val yOpen = candleAreaH - ((c.open - minVal) / span) * candleAreaH
-                                val yClose = candleAreaH - ((c.close - minVal) / span) * candleAreaH
-
-                                val isUp = c.close >= c.open
-                                val color = if (isUp) NgQualityGood else NgQualityPoor
-
-                                drawLine(
-                                    color = color,
-                                    start = Offset(cx, yHigh),
-                                    end = Offset(cx, yLow),
-                                    strokeWidth = 2.2f
-                                )
-
-                                val bodyW = (stepX * 0.56f).coerceIn(4f, 13f)
-                                val top = minOf(yOpen, yClose)
-                                val bodyH = abs(yClose - yOpen).coerceAtLeast(4f)
-                                drawRoundRect(
-                                    color = color,
-                                    topLeft = Offset(cx - bodyW / 2f, top),
-                                    size = Size(bodyW, bodyH),
-                                    cornerRadius = CornerRadius(2f, 2f)
-                                )
-
-                                val barH = (c.volume / maxVol) * volumeMaxH
-                                drawRoundRect(
-                                    color = NgQualityExcellent.copy(alpha = 0.7f),
-                                    topLeft = Offset(cx - bodyW / 2f, volumeTopY + (volumeMaxH - barH)),
-                                    size = Size(bodyW, barH),
-                                    cornerRadius = CornerRadius(2f, 2f)
-                                )
-
-                                val startWindow = (idx - 4).coerceAtLeast(0)
-                                val maVal = candles.subList(startWindow, idx + 1).map { it.close }.average().toFloat()
-                                val maY = candleAreaH - ((maVal - minVal) / span) * candleAreaH
-
-                                if (idx == 0) maPath.moveTo(cx, maY) else maPath.lineTo(cx, maY)
-                                if (idx == selectedIndex) {
-                                    selectedMaPoint = Offset(cx, maY)
-                                }
-                            }
-
-                            val selX = selectedIndex * stepX + stepX / 2f
-                            drawLine(
-                                color = NgTextMuted.copy(alpha = 0.7f),
-                                start = Offset(selX, 0f),
-                                end = Offset(selX, size.height),
-                                strokeWidth = 1.5f,
-                                pathEffect = dashEffect
-                            )
-
-                            drawPath(
-                                path = maPath,
-                                color = NgQualityWeak,
-                                style = Stroke(width = 3f, cap = StrokeCap.Round)
-                            )
-
-                            drawCircle(
-                                color = NgTextPrimary,
-                                radius = 5f,
-                                center = selectedMaPoint
-                            )
-                        }
-
-                        Spacer(Modifier.width(8.dp))
-
-                        Column(
-                            modifier = Modifier
-                                .width(44.dp)
-                                .fillMaxHeight()
-                                .padding(bottom = 44.dp),
-                            verticalArrangement = Arrangement.SpaceBetween,
-                            horizontalAlignment = Alignment.End
-                        ) {
-                            for (i in 0..3) {
-                                val v = maxVal - (span * i / 3f)
-                                Text(
-                                    text = "${format1(v)}M",
-                                    fontSize = 10.sp,
-                                    color = NgTextMuted
-                                )
-                            }
+                            Icon(Icons.Default.BluetoothSearching, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Open Bluetooth Pair", fontWeight = FontWeight.Bold)
                         }
                     }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(end = 52.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                }
+            }
+        } else {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = NgSurface),
+                    border = BorderStroke(1.dp, NgBorder),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        val labelIndices = listOf(
-                            0,
-                            (candles.size * 0.25).toInt(),
-                            selectedIndex,
-                            (candles.size * 0.75).toInt(),
-                            candles.lastIndex
-                        ).distinct().sorted()
-
-                        labelIndices.forEach { idx ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                text = candles[idx].label,
-                                fontSize = 10.sp,
-                                color = if (idx == selectedIndex) NgTextPrimary else NgTextMuted,
-                                fontWeight = if (idx == selectedIndex) FontWeight.Bold else FontWeight.Normal
+                                text = "6-Digit Pairing Code",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = NgTextPrimary
+                            )
+                            Text(
+                                text = if (showEndpointEditor) "Hide IP" else "Agent IP",
+                                fontSize = 11.sp,
+                                color = NgQualityExcellent,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { showEndpointEditor = !showEndpointEditor }
+                            )
+                        }
+
+                        if (showEndpointEditor) {
+                            OutlinedTextField(
+                                value = state.agentEndpoint,
+                                onValueChange = onEndpointChange,
+                                label = { Text("Agent Endpoint", fontSize = 11.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = onStartPairing,
+                                    modifier = Modifier.weight(1f).height(36.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, NgBorder),
+                                    contentPadding = PaddingValues(0.dp)
+                                ) {
+                                    Text("Get Code", fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { openSystemSettings(Settings.ACTION_WIFI_SETTINGS) },
+                                    modifier = Modifier.weight(1f).height(36.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, NgBorder),
+                                    contentPadding = PaddingValues(0.dp)
+                                ) {
+                                    Text("Wi-Fi Settings", fontSize = 12.sp)
+                                }
+                            }
+                        }
+
+                        Text("Pairing Code", fontSize = 11.sp, color = NgTextSecondary)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = state.pairingCodeInput,
+                                onValueChange = onCodeChange,
+                                placeholder = { Text("482910", color = NgTextMuted) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(8.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = NgQualityExcellent,
+                                    unfocusedBorderColor = NgBorder,
+                                    focusedContainerColor = NgElevated,
+                                    unfocusedContainerColor = NgElevated
+                                )
+                            )
+                            Button(
+                                onClick = onPairConnect,
+                                modifier = Modifier.height(52.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = NgQualityExcellent),
+                                contentPadding = PaddingValues(horizontal = 16.dp)
+                            ) {
+                                Text(
+                                    text = if (state.isPaired) "Connected" else "Pair & Connect",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        if (!state.statusMessage.isNullOrBlank()) {
+                            Text(
+                                text = state.statusMessage,
+                                fontSize = 11.sp,
+                                color = NgQualityExcellent
+                            )
+                        }
+
+                        if (state.isPaired) {
+                            Text(
+                                text = "Unpair Agent",
+                                fontSize = 11.sp,
+                                color = NgQualityPoor,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { onUnpair() }
                             )
                         }
                     }
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Devices (${sortedDevices.size})",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = NgTextPrimary
+                )
+                IconButton(
+                    onClick = { reverseSort = !reverseSort },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SwapVert,
+                        contentDescription = "Sort",
+                        tint = NgTextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }
@@ -328,87 +276,75 @@ fun AnalyticsScreen(state: NetGridUiState) {
                 border = BorderStroke(1.dp, NgBorder),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "Device Mix",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = NgTextPrimary
-                    )
-
-                    Row(
+                if (sortedDevices.isEmpty()) {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceEvenly
+                            .padding(20.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.size(150.dp)
-                        ) {
-                            Canvas(modifier = Modifier.fillMaxSize().padding(14.dp)) {
-                                val sum = donutSlices.sumOf { it.second }.coerceAtLeast(1)
-                                val stroke = Stroke(width = 30f, cap = StrokeCap.Butt)
-                                var startAngle = -90f
-                                val gapDegrees = 3f
-
-                                donutSlices.forEach { (_, count, color) ->
-                                    if (count > 0) {
-                                        val sweep = (count.toFloat() / sum.toFloat()) * 360f
-                                        val drawSweep = (sweep - gapDegrees).coerceAtLeast(2f)
-                                        drawArc(
-                                            color = color,
-                                            startAngle = startAngle + gapDegrees / 2f,
-                                            sweepAngle = drawSweep,
-                                            useCenter = false,
-                                            style = stroke
-                                        )
-                                        startAngle += sweep
-                                    }
-                                }
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "$totalDevices",
-                                    fontSize = 26.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = NgTextPrimary
-                                )
-                                Text(
-                                    text = "Devices",
-                                    fontSize = 12.sp,
-                                    color = NgTextSecondary
+                        Text(
+                            text = "Tap Searching Network below to discover devices.",
+                            fontSize = 12.sp,
+                            color = NgTextSecondary
+                        )
+                    }
+                } else {
+                    Column {
+                        sortedDevices.forEachIndexed { index, device ->
+                            PairingDeviceRow(device = device)
+                            if (index < sortedDevices.lastIndex) {
+                                HorizontalDivider(
+                                    color = NgBorder.copy(alpha = 0.6f),
+                                    modifier = Modifier.padding(horizontal = 14.dp)
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
 
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            donutSlices.forEach { (name, _, color) ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(color)
-                                    )
-                                    Text(
-                                        text = name,
-                                        fontSize = 13.sp,
-                                        color = NgTextPrimary,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    onClick = {
+                        if (state.isPaired) onSyncStatus() else onScanDevices()
+                    },
+                    shape = RoundedCornerShape(50),
+                    color = NgElevated,
+                    border = BorderStroke(1.dp, NgBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (state.isScanningLan) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = NgQualityExcellent
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Radar,
+                                contentDescription = null,
+                                tint = NgQualityExcellent,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
+                        Text(
+                            text = if (state.isScanningLan) "Searching Network..." else "Search Network",
+                            fontSize = 13.sp,
+                            color = NgTextPrimary,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
                 }
             }
@@ -417,11 +353,96 @@ fun AnalyticsScreen(state: NetGridUiState) {
 }
 
 @Composable
-private fun OhlcStat(label: String, value: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(label, fontSize = 11.sp, color = NgTextMuted)
-        Text(value, fontSize = 11.sp, color = NgTextSecondary, fontWeight = FontWeight.Medium)
+private fun ModeToggleItem(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) NgElevated else Color.Transparent)
+            .clickable { onClick() }
+            .padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (selected) NgTextPrimary else NgTextMuted,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) NgTextPrimary else NgTextMuted
+        )
     }
 }
 
-private fun format1(v: Float): String = ((v * 10f).roundToInt() / 10f).toString()
+@Composable
+private fun PairingDeviceRow(device: LanDevice) {
+    val isGateway = device.type.equals("Router", true) || device.name.contains("Router", true)
+    val isMe = device.mac == "LOCAL-PHONE" || device.name.contains("This Phone", true)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = when {
+                isGateway -> Icons.Default.Router
+                isMe -> Icons.Default.Smartphone
+                else -> Icons.Default.Devices
+            },
+            contentDescription = null,
+            tint = if (isMe) NgQualityExcellent else NgTextSecondary,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = device.name,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = NgTextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        if (isGateway || isMe) {
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(NgQualityExcellent.copy(alpha = 0.2f))
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = if (isGateway) "Gateway" else "Me",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = NgQualityExcellent
+                )
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = device.ip,
+            fontSize = 12.sp,
+            color = NgTextSecondary
+        )
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            imageVector = Icons.Default.ChevronRight,
+            contentDescription = null,
+            tint = NgTextMuted,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
