@@ -17,7 +17,6 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Router
-import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.*
@@ -35,18 +34,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shululutechhub.netgrid.models.LanDevice
 import com.shululutechhub.netgrid.ui.theme.*
+import com.shululutechhub.netgrid.utils.ColorfulPhoneIcon
+import com.shululutechhub.netgrid.utils.resolveFriendlyDeviceName
 import com.shululutechhub.netgrid.viewmodel.NetGridUiState
 
 @Composable
 fun PairingScreen(
     state: NetGridUiState,
-    onEndpointChange: (String) -> Unit,
-    onCodeChange: (String) -> Unit,
-    onPairConnect: () -> Unit,
-    onStartPairing: () -> Unit,
-    onSyncStatus: () -> Unit,
-    onScanDevices: () -> Unit,
-    onUnpair: () -> Unit
+    onScanDevices: () -> Unit
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("netgrid_user_prefs", Context.MODE_PRIVATE) }
@@ -155,7 +150,7 @@ fun PairingScreen(
                             .fillMaxWidth()
                             .height(50.dp),
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = NgQualityExcellent)
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B82F6))
                     ) {
                         Text(
                             text = if (isBluetoothEnabled) "Scan Bluetooth Devices" else "Enable Bluetooth",
@@ -271,7 +266,7 @@ fun PairingScreen(
                         )
                     }
                     Text(
-                        text = if (state.isScanningLan) "Searching Network..." else "Searching Network...",
+                        text = "Searching Network...",
                         fontSize = 14.sp,
                         color = NgTextSecondary,
                         fontWeight = FontWeight.Medium
@@ -327,16 +322,16 @@ private fun DiscoveryDeviceRow(displayName: String, device: LanDevice) {
             .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = when {
-                isGateway -> Icons.Default.Router
-                isMe -> Icons.Default.Smartphone
-                else -> Icons.Default.Devices
-            },
-            contentDescription = null,
-            tint = if (isMe) NgQualityExcellent else NgTextSecondary,
-            modifier = Modifier.size(22.dp)
-        )
+        if (isMe) {
+            ColorfulPhoneIcon(size = 24.dp)
+        } else {
+            Icon(
+                imageVector = if (isGateway) Icons.Default.Router else Icons.Default.Devices,
+                contentDescription = null,
+                tint = NgTextSecondary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
         Spacer(Modifier.width(12.dp))
         Text(
             text = displayName,
