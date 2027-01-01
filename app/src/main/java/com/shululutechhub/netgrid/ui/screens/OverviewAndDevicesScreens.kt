@@ -492,3 +492,461 @@ fun DevicesScreen(
     fun triggerFullScan() {
         onRefresh()
         if (!isDeepScanning) {
+            scope.launch {
+                isDeepScanning = true
+                try {
+                    deepDevices = deepScanLanDevices(
+                        context = context,
+                        gatewayIp = state.wifiFactors.gatewayIp,
+                        localIp = state.wifiFactors.localIp,
+                        localDeviceLabel = localDeviceLabel
+                    )
+                } finally {
+                    isDeepScanning = false
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(state.wifiFactors.localIp) {
+        if (state.wifiFactors.localIp.contains(".") && deepDevices.isEmpty()) {
+            triggerFullScan()
+        }
+    }
+
+    // Unganisha vifaa vya deep scan + state.devices (bila kurudia IP)
+    val mergedDevices = remember(deepDevices, state.devices) {
+        val byIp = LinkedHashMap<String, LanDevice>()
+        state.devices.forEach { byIp[it.ip] = it }
+        deepDevices.forEach { d ->
+            val existing = byIp[d.ip]
+            if (existing == null || existing.name == existing.ip || existing.name.startsWith("Device ")) {
+                byIp[d.ip] = d
+            }
+        }
+        byIp.values.sortedBy { it.ip.substringAfterLast(".").toIntOrNull() ?: 999 }
+    }
+
+    val filtered = remember(mergedDevices, search, localDeviceLabel) {
+        mergedDevices.filter { d ->
+            val friendly = resolveFriendlyDeviceName(d, localDeviceLabel)
+            search.isBlank() ||
+                friendly.contains(search, ignoreCase = true) ||
+                d.name.contains(search, ignoreCase = true) ||
+                d.ip.contains(search, ignoreCase = true) ||
+                d.mac.contains(search, ignoreCase = true)
+        }
+    }
+
+    val openRouterAdmin: () -> Unit = {
+        val gw = state.wifiFactors.gatewayIp
+        val targetUrl = if (gw.contains(".")) "http://$gw" else "http://192.168.1.1"
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+        } catch (_: Exception) {
+        }
+    }
+
+    val scanningNow = isDeepScanning || state.isScanningLan
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(NgBackground)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Button(
+            onClick = { triggerFullScan() },
+            enabled = !scanningNow,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp),
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B82F6))
+        ) {
+            Icon(Icons.Default.Radar, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color.White)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (scanningNow) "Scanning Network..." else "Scan Device (${mergedDevices.size} found)",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        }
+
+        if (scanningNow) {
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                color = NgQualityExcellent,
+                trackColor = NgElevated
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        OutlinedTextField(
+            value = search,
+            onValueChange = { search = it },
+            placeholder = { Text("Search device name, IP, MAC...", color = NgTextMuted, fontSize = 13.sp) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = NgTextMuted, modifier = Modifier.size(18.dp)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = NgQualityExcellent,
+                unfocusedBorderColor = NgBorder,
+                focusedContainerColor = NgSurface,
+                unfocusedContainerColor = NgSurface
+            )
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        if (filtered.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = if (scanningNow) "Scanning all Wi-Fi devices..." else "No devices found. Tap Scan Device.",
+                    color = NgTextSecondary,
+                    fontSize = 14.sp
+                )
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(filtered, key = { it.ip }) { device ->
+                    val key = "${device.mac}_${device.ip}"
+                    val isPaused = key in pausedKeys
+                    val displayName = resolveFriendlyDeviceName(device, localDeviceLabel)
+                    val joinedLabel = remember(device.ip, mergedDevices.size) {
+                        recordAndFormatJoinedAgo(context, device.ip)
+                    }
+
+                    DeviceCard(
+                        displayName = displayName,
+                        joinedLabel = joinedLabel,
+                        device = device,
+                        isPaused = isPaused,
+                        onCardClick = { selectedDevice = device },
+                        onPauseToggle = {
+                            if (isPaused) {
+                                pausedKeys = pausedKeys - key
+                                if (state.isPaired) onUnblock(device.mac)
+                            } else {
+                                pausedKeys = pausedKeys + key
+                                if (state.isPaired) onBlock(device.mac) else openRouterAdmin()
+                            }
+                        },
+                        onBlock = {
+                            if (state.isPaired) onBlock(device.mac) else openRouterAdmin()
+                        },
+                        onAdmin = openRouterAdmin
+                    )
+                }
+            }
+        }
+    }
+
+    // Paneli ya Device Details ndani ya App
+    selectedDevice?.let { dev ->
+        val key = "${dev.mac}_${dev.ip}"
+        val isPaused = key in pausedKeys
+        val displayName = resolveFriendlyDeviceName(dev, localDeviceLabel)
+        val joinedLabel = recordAndFormatJoinedAgo(context, dev.ip)
+
+        DeviceDetailsDialog(
+            displayName = displayName,
+            joinedLabel = joinedLabel,
+            device = dev,
+            gatewayIp = state.wifiFactors.gatewayIp,
+            isPaused = isPaused,
+            onDismiss = { selectedDevice = null },
+            onPauseToggle = {
+                if (isPaused) {
+                    pausedKeys = pausedKeys - key
+                    if (state.isPaired) onUnblock(dev.mac)
+                } else {
+                    pausedKeys = pausedKeys + key
+                    if (state.isPaired) onBlock(dev.mac) else openRouterAdmin()
+                }
+            },
+            onBlock = {
+                if (state.isPaired) onBlock(dev.mac) else openRouterAdmin()
+            },
+            onAdmin = openRouterAdmin
+        )
+    }
+}
+
+@Composable
+private fun DeviceCard(
+    displayName: String,
+    joinedLabel: String,
+    device: LanDevice,
+    isPaused: Boolean,
+    onCardClick: () -> Unit,
+    onPauseToggle: () -> Unit,
+    onBlock: () -> Unit,
+    onAdmin: () -> Unit
+) {
+    val effectiveStatus = if (isPaused) "Paused" else device.status
+    val statusColor = when (effectiveStatus.lowercase()) {
+        "online" -> NgQualityGood
+        "paused", "limited" -> NgQualityFair
+        "blocked" -> NgQualityPoor
+        else -> NgTextMuted
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCardClick() },
+        colors = CardDefaults.cardColors(containerColor = NgSurface),
+        border = BorderStroke(1.dp, NgBorder),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = displayName,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = NgTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(statusColor.copy(alpha = 0.16f))
+                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                ) {
+                    Text(effectiveStatus, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = statusColor)
+                }
+            }
+
+            Text(
+                text = "IP: ${device.ip}  •  MAC: ${device.mac}",
+                fontSize = 12.sp,
+                color = NgTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "$joinedLabel  •  Tap for full details",
+                fontSize = 11.sp,
+                color = NgTextMuted
+            )
+
+            Spacer(Modifier.height(6.dp))
+
+            // Solid Color Buttons: Pause = Amber, Resume = Blue, Block = Red, Admin = Blue
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onPauseToggle,
+                    modifier = Modifier.weight(1f).height(36.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isPaused) Color(0xFF3B82F6) else Color(0xFFF59E0B),
+                        contentColor = if (isPaused) Color.White else Color(0xFF0D1117)
+                    ),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text(if (isPaused) "Resume" else "Pause", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+
+                Button(
+                    onClick = onBlock,
+                    modifier = Modifier.weight(1f).height(36.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFEF4444),
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text("Block", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+
+                Button(
+                    onClick = onAdmin,
+                    modifier = Modifier.weight(1f).height(36.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF3B82F6),
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text("Admin", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceDetailsDialog(
+    displayName: String,
+    joinedLabel: String,
+    device: LanDevice,
+    gatewayIp: String,
+    isPaused: Boolean,
+    onDismiss: () -> Unit,
+    onPauseToggle: () -> Unit,
+    onBlock: () -> Unit,
+    onAdmin: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var probing by remember { mutableStateOf(true) }
+    var probe by remember { mutableStateOf<DeviceDetailProbe?>(null) }
+
+    LaunchedEffect(device.ip) {
+        probing = true
+        probe = probeDeviceDetails(device.ip)
+        probing = false
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = NgSurface),
+            border = BorderStroke(1.dp, NgBorder),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Devices, contentDescription = null, tint = NgQualityExcellent, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = probe?.hostName ?: displayName,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = NgTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = NgTextSecondary)
+                    }
+                }
+
+                HorizontalDivider(color = NgBorder.copy(alpha = 0.6f))
+
+                DetailInfoRow("IP Address", device.ip)
+                DetailInfoRow("MAC / ID", device.mac)
+                DetailInfoRow("Device Type", device.type)
+                DetailInfoRow("Gateway", gatewayIp.ifBlank { "--" })
+                DetailInfoRow("Activity", joinedLabel)
+                DetailInfoRow(
+                    "Live Ping",
+                    if (probing) "Measuring..." else probe?.pingMs?.let { "$it ms" } ?: "No ICMP reply"
+                )
+                DetailInfoRow(
+                    "Status",
+                    if (probing) "Checking..." else if (probe?.reachable == true) "Online & Reachable" else "Idle / Filtered"
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Detected Services / Open Ports", fontSize = 11.sp, color = NgTextMuted)
+                    val services = probe?.openServices.orEmpty()
+                    Text(
+                        text = if (probing) "Scanning ports..."
+                        else if (services.isEmpty()) "None exposed (Firewall active)"
+                        else services.joinToString(", "),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (services.isNotEmpty()) NgQualityGood else NgTextSecondary
+                    )
+                }
+
+                Spacer(Modifier.height(4.dp))
+
+                Button(
+                    onClick = {
+                        scope.launch {
+                            probing = true
+                            probe = probeDeviceDetails(device.ip)
+                            probing = false
+                        }
+                    },
+                    enabled = !probing,
+                    modifier = Modifier.fillMaxWidth().height(38.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = NgElevated)
+                ) {
+                    Text(if (probing) "Testing..." else "Re-Ping & Scan Ports", fontSize = 12.sp, color = NgTextPrimary, fontWeight = FontWeight.SemiBold)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onPauseToggle,
+                        modifier = Modifier.weight(1f).height(36.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isPaused) Color(0xFF3B82F6) else Color(0xFFF59E0B),
+                            contentColor = if (isPaused) Color.White else Color(0xFF0D1117)
+                        ),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text(if (isPaused) "Resume" else "Pause", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = onBlock,
+                        modifier = Modifier.weight(1f).height(36.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444), contentColor = Color.White),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("Block", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = onAdmin,
+                        modifier = Modifier.weight(1f).height(36.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B82F6), contentColor = Color.White),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("Admin", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, fontSize = 12.sp, color = NgTextMuted)
+        Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = NgTextPrimary)
+    }
+}
