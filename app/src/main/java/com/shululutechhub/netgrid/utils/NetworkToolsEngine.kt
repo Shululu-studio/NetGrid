@@ -48,7 +48,7 @@ fun readLiveWifiSsid(context: Context, fallback: String): String {
 
         if (hasWifi) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val info = caps.transportInfo as? WifiInfo
+              val info = caps?.transportInfo as? WifiInfo  
                 val raw = cleanSsid(info?.ssid)
                 if (raw != null) return raw
             }
