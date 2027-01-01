@@ -7,8 +7,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,10 +25,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shululutechhub.netgrid.ui.theme.*
+import com.shululutechhub.netgrid.utils.loadPingHistoryRecords
 import com.shululutechhub.netgrid.viewmodel.NetGridUiState
 import kotlin.math.roundToInt
 
@@ -34,8 +41,14 @@ private enum class WaveMetricTab(val label: String) {
 }
 
 @Composable
-fun AnalyticsScreen(state: NetGridUiState) {
+fun AnalyticsScreen(
+    state: NetGridUiState,
+    liveWifiSsid: String
+) {
+    val context = LocalContext.current
     var selectedTab by remember { mutableStateOf(WaveMetricTab.Signal) }
+    var historyTick by remember { mutableIntStateOf(0) }
+    val pingHistory = remember(historyTick) { loadPingHistoryRecords(context) }
 
     val rssiBase = state.wifiFactors.rssiDbm.takeIf { it < 0 }?.toFloat() ?: -46f
     val signalPoints = remember(rssiBase) {
@@ -181,7 +194,7 @@ fun AnalyticsScreen(state: NetGridUiState) {
                     ) {
                         Column {
                             Text(
-                                text = state.wifiFactors.ssid,
+                                text = liveWifiSsid,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = NgTextPrimary
@@ -211,7 +224,7 @@ fun AnalyticsScreen(state: NetGridUiState) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(190.dp)
+                            .height(185.dp)
                     ) {
                         Canvas(
                             modifier = Modifier
@@ -386,6 +399,79 @@ fun AnalyticsScreen(state: NetGridUiState) {
                                         fontWeight = FontWeight.Medium
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = NgSurface),
+                border = BorderStroke(1.dp, NgBorder),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Ping History",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = NgTextPrimary
+                        )
+                        IconButton(
+                            onClick = { historyTick++ },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = NgTextSecondary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+
+                    if (pingHistory.isEmpty()) {
+                        Text(
+                            text = "No ping sessions recorded yet. Run Continuous Ping in Tools to save history.",
+                            fontSize = 12.sp,
+                            color = NgTextMuted
+                        )
+                    } else {
+                        pingHistory.take(8).forEachIndexed { idx, rec ->
+                            val qColor = when (rec.quality) {
+                                "Good" -> NgQualityGood
+                                "Fair" -> NgQualityFair
+                                else -> NgQualityPoor
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(rec.target, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
+                                    Text(rec.timestamp, fontSize = 11.sp, color = NgTextMuted)
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text("${rec.avgMs} ms", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = qColor)
+                                    Text("${rec.lossPercent}% loss", fontSize = 11.sp, color = NgTextSecondary)
+                                }
+                            }
+                            if (idx < minOf(pingHistory.size, 8) - 1) {
+                                HorizontalDivider(color = NgBorder.copy(alpha = 0.5f))
                             }
                         }
                     }
