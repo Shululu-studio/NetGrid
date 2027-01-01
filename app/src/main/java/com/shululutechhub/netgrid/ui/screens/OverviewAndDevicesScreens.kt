@@ -7,15 +7,22 @@ import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SimCard
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,13 +34,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.shululutechhub.netgrid.models.LanDevice
 import com.shululutechhub.netgrid.models.NetworkQualityTier
 import com.shululutechhub.netgrid.ui.theme.*
-import com.shululutechhub.netgrid.utils.ColorfulPhoneIcon
-import com.shululutechhub.netgrid.utils.FastComSpeedResult
-import com.shululutechhub.netgrid.utils.resolveFriendlyDeviceName
-import com.shululutechhub.netgrid.utils.runFastComSpeedTest
+import com.shululutechhub.netgrid.utils.*
 import com.shululutechhub.netgrid.viewmodel.NetGridUiState
 import kotlinx.coroutines.launch
 
@@ -48,6 +53,19 @@ fun OverviewScreen(
     val prefs = remember { context.getSharedPreferences("netgrid_user_prefs", Context.MODE_PRIVATE) }
     val localDeviceLabel = remember {
         prefs.getString("device_label", Build.MODEL ?: "This Phone") ?: (Build.MODEL ?: "This Phone")
+    }
+
+    val simCards = remember(
+        state.cellularFactors.carrierName,
+        state.cellularFactors.networkType,
+        state.cellularFactors.signalDbm
+    ) {
+        readDualSimCellularInfo(
+            context = context,
+            fallbackCarrier = state.cellularFactors.carrierName,
+            fallbackType = state.cellularFactors.networkType,
+            fallbackDbm = state.cellularFactors.signalDbm
+        )
     }
 
     var isTestingFast by remember { mutableStateOf(false) }
@@ -74,8 +92,7 @@ fun OverviewScreen(
     }
     val shownJitter = fastResult?.jitterMs ?: fallbackSpeed?.jitterMs ?: 0.0
 
-    val isWifiConnected = state.wifiFactors.localIp.contains(".") &&
-        liveWifiSsid != "Not Connected"
+    val isWifiConnected = state.wifiFactors.localIp.contains(".") && liveWifiSsid != "Not Connected"
 
     val activeTier = if (shownDownload > 0.0) {
         NetworkQualityTier.evaluateSpeed(shownDownload, shownPing)
@@ -126,6 +143,7 @@ fun OverviewScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // 1. ISP Node
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
                             IspLogoBadge(code = state.ispInfo.ispCode)
                             Spacer(Modifier.height(6.dp))
@@ -137,51 +155,61 @@ fun OverviewScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(state.ispInfo.publicIp, fontSize = 10.sp, color = NgTextMuted)
+                            Text(state.ispInfo.publicIp, fontSize = 10.sp, color = NgTextMuted, maxLines = 1)
                         }
 
-                        Box(
-                            modifier = Modifier
-                                .weight(0.55f)
-                                .height(2.dp)
-                                .background(activeTier.color().copy(alpha = 0.85f))
+                        // Mshale: ISP -> Router (au Simu)
+                        TopologyFlowArrow(
+                            color = activeTier.color(),
+                            modifier = Modifier.weight(0.55f)
                         )
 
+                        // 2. Router Node (ukiwa kwenye Wi-Fi)
                         if (isWifiConnected) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
                                 Box(
                                     modifier = Modifier
                                         .size(46.dp)
                                         .clip(CircleShape)
-                                        .background(NgElevated)
-                                        .border(1.5.dp, NgBorder, CircleShape),
+                                        .background(NgCyanAccent.copy(alpha = 0.14f))
+                                        .border(1.8.dp, NgCyanAccent, CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Router, contentDescription = "Router", tint = NgCyanAccent)
+                                    Icon(
+                                        imageVector = Icons.Default.Router,
+                                        contentDescription = "Router",
+                                        tint = NgCyanAccent,
+                                        modifier = Modifier.size(24.dp)
+                                    )
                                 }
                                 Spacer(Modifier.height(6.dp))
                                 Text("Router", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
-                                Text(state.wifiFactors.gatewayIp, fontSize = 10.sp, color = NgTextMuted)
+                                Text(state.wifiFactors.gatewayIp, fontSize = 10.sp, color = NgTextMuted, maxLines = 1)
                             }
 
-                            Box(
-                                modifier = Modifier
-                                    .weight(0.55f)
-                                    .height(2.dp)
-                                    .background(NgQualityGood.copy(alpha = 0.85f))
+                            // Mshale: Router -> Simu
+                            TopologyFlowArrow(
+                                color = NgQualityGood,
+                                modifier = Modifier.weight(0.55f)
                             )
                         }
 
+                        // 3. Phone Node (Icon safi ya simu bila virangi)
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
                             Box(
                                 modifier = Modifier
                                     .size(46.dp)
                                     .clip(CircleShape)
-                                    .background(NgElevated)
-                                    .border(1.5.dp, NgQualityExcellent, CircleShape),
+                                    .background(NgQualityExcellent.copy(alpha = 0.14f))
+                                    .border(1.8.dp, NgQualityExcellent, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
-                                ColorfulPhoneIcon(size = 28.dp)
+                                Icon(
+                                    imageVector = Icons.Default.Smartphone,
+                                    contentDescription = "Phone",
+                                    tint = NgQualityExcellent,
+                                    modifier = Modifier.size(24.dp)
+                                )
                             }
                             Spacer(Modifier.height(6.dp))
                             Text(
@@ -195,7 +223,8 @@ fun OverviewScreen(
                             Text(
                                 text = if (isWifiConnected) state.wifiFactors.localIp else state.cellularFactors.networkType,
                                 fontSize = 10.sp,
-                                color = NgTextMuted
+                                color = NgTextMuted,
+                                maxLines = 1
                             )
                         }
                     }
@@ -270,36 +299,15 @@ fun OverviewScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    MetricBox(
-                        title = "Download",
-                        value = "$shownDownload Mbps",
-                        accent = NgQualityExcellent,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MetricBox(
-                        title = "Upload",
-                        value = "$shownUpload Mbps",
-                        accent = NgQualityGood,
-                        modifier = Modifier.weight(1f)
-                    )
+                    MetricBox("Download", "$shownDownload Mbps", NgQualityExcellent, Modifier.weight(1f))
+                    MetricBox("Upload", "$shownUpload Mbps", NgQualityGood, Modifier.weight(1f))
                 }
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    MetricBox(
-                        title = "Ping",
-                        value = "$shownPing ms",
-                        accent = NetworkQualityTier.evaluatePing(shownPing).color(),
-                        modifier = Modifier.weight(1f)
-                    )
-                    MetricBox(
-                        title = "Jitter",
-                        value = "$shownJitter ms",
-                        accent = NgTextPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
+                    MetricBox("Ping", "$shownPing ms", NetworkQualityTier.evaluatePing(shownPing).color(), Modifier.weight(1f))
+                    MetricBox("Jitter", "$shownJitter ms", NgTextPrimary, Modifier.weight(1f))
                 }
             }
         }
@@ -329,6 +337,7 @@ fun OverviewScreen(
             }
         }
 
+        // Dual SIM Cellular Speed Factors
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = NgSurface),
@@ -337,13 +346,41 @@ fun OverviewScreen(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Cellular Speed Factors", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        FactorColumn("Provider", state.cellularFactors.carrierName, NgTextPrimary, Modifier.weight(1f))
-                        FactorColumn("Standard", state.cellularFactors.networkType, NgTextPrimary, Modifier.weight(1f))
-                        FactorColumn("Signal", "${state.cellularFactors.signalDbm} dBm", NgTextPrimary, Modifier.weight(1f))
+                    simCards.forEachIndexed { index, sim ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1.3f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SimCard,
+                                    contentDescription = sim.slotLabel,
+                                    tint = if (index == 0) NgQualityExcellent else NgCyanAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Column {
+                                    Text(sim.slotLabel, fontSize = 10.sp, color = NgTextMuted)
+                                    Text(
+                                        text = sim.carrierName,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = NgTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            FactorColumn("Standard", sim.networkType, NgQualityGood, Modifier.weight(0.9f))
+                            FactorColumn("Signal", sim.signalLabel, NgTextPrimary, Modifier.weight(0.9f))
+                        }
+                        if (index < simCards.lastIndex) {
+                            HorizontalDivider(color = NgBorder.copy(alpha = 0.5f))
+                        }
                     }
                 }
             }
@@ -352,27 +389,58 @@ fun OverviewScreen(
 }
 
 @Composable
+private fun TopologyFlowArrow(color: Color, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.padding(bottom = 20.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(2.dp)
+                .background(color.copy(alpha = 0.85f))
+        )
+        Icon(
+            imageVector = Icons.Default.ArrowForward,
+            contentDescription = "Flow direction",
+            tint = color,
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+@Composable
 private fun IspLogoBadge(code: String) {
-    val ringColor = when (code) {
+    val ringColor = when (code.uppercase()) {
         "TTCL" -> NgQualityFair
         "VODACOM" -> NgQualityPoor
-        "YAS" -> NgQualityFair
+        "YAS", "TIGO" -> NgQualityExcellent
         "HALOTEL" -> NgQualityWeak
         "AIRTEL" -> NgQualityPoor
         "ZANTEL" -> NgQualityGood
         else -> NgQualityExcellent
     }
-    val shortLabel = if (code == "DEFAULT") "ISP" else code.take(4)
+    val hasBrandCode = code.isNotBlank() && !code.equals("DEFAULT", ignoreCase = true)
 
     Box(
         modifier = Modifier
             .size(46.dp)
             .clip(CircleShape)
             .background(ringColor.copy(alpha = 0.16f))
-            .border(2.dp, ringColor, CircleShape),
+            .border(1.8.dp, ringColor, CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        Text(shortLabel, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = ringColor)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = Icons.Default.Public,
+                contentDescription = "ISP",
+                tint = ringColor,
+                modifier = Modifier.size(if (hasBrandCode) 18.dp else 24.dp)
+            )
+            if (hasBrandCode) {
+                Text(code.take(4), fontSize = 8.sp, fontWeight = FontWeight.ExtraBold, color = ringColor)
+            }
+        }
     }
 }
 
@@ -409,6 +477,7 @@ fun DevicesScreen(
     onUnblock: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("netgrid_user_prefs", Context.MODE_PRIVATE) }
     val localDeviceLabel = remember {
         prefs.getString("device_label", Build.MODEL ?: "This Phone") ?: (Build.MODEL ?: "This Phone")
@@ -416,227 +485,10 @@ fun DevicesScreen(
 
     var search by remember { mutableStateOf("") }
     var pausedKeys by remember { mutableStateOf(setOf<String>()) }
+    var deepDevices by remember { mutableStateOf<List<LanDevice>>(emptyList()) }
+    var isDeepScanning by remember { mutableStateOf(false) }
+    var selectedDevice by remember { mutableStateOf<LanDevice?>(null) }
 
-    val filtered = remember(state.devices, search, localDeviceLabel) {
-        state.devices.filter { d ->
-            val friendly = resolveFriendlyDeviceName(d, localDeviceLabel)
-            search.isBlank() ||
-                friendly.contains(search, ignoreCase = true) ||
-                d.name.contains(search, ignoreCase = true) ||
-                d.ip.contains(search, ignoreCase = true) ||
-                d.mac.contains(search, ignoreCase = true)
-        }
-    }
-
-    val openRouterAdmin: () -> Unit = {
-        val gw = state.wifiFactors.gatewayIp
-        val targetUrl = if (gw.contains(".")) "http://$gw" else "http://192.168.1.1"
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
-        } catch (_: Exception) {
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(NgBackground)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-    ) {
-        Button(
-            onClick = onRefresh,
-            enabled = !state.isScanningLan,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(46.dp),
-            shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B82F6))
-        ) {
-            Icon(Icons.Default.Radar, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color.White)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = if (state.isScanningLan) "Scanning..." else "Scan Device",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
-        }
-
-        if (state.isScanningLan) {
-            Spacer(Modifier.height(6.dp))
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(2.dp)),
-                color = NgQualityExcellent,
-                trackColor = NgElevated
-            )
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        OutlinedTextField(
-            value = search,
-            onValueChange = { search = it },
-            placeholder = { Text("Search device name, IP, MAC...", color = NgTextMuted, fontSize = 13.sp) },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = NgTextMuted, modifier = Modifier.size(18.dp)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = NgQualityExcellent,
-                unfocusedBorderColor = NgBorder,
-                focusedContainerColor = NgSurface,
-                unfocusedContainerColor = NgSurface
-            )
-        )
-
-        Spacer(Modifier.height(12.dp))
-
-        if (filtered.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = if (state.isScanningLan) "Scanning Wi-Fi..." else "No devices found. Tap Scan Device.",
-                    color = NgTextSecondary,
-                    fontSize = 14.sp
-                )
-            }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(filtered, key = { "${it.mac}_${it.ip}" }) { device ->
-                    val key = "${device.mac}_${device.ip}"
-                    val isPaused = key in pausedKeys
-                    val displayName = resolveFriendlyDeviceName(device, localDeviceLabel)
-
-                    DeviceCard(
-                        displayName = displayName,
-                        device = device,
-                        isPaused = isPaused,
-                        onPauseToggle = {
-                            if (isPaused) {
-                                pausedKeys = pausedKeys - key
-                                if (state.isPaired) onUnblock(device.mac)
-                            } else {
-                                pausedKeys = pausedKeys + key
-                                if (state.isPaired) onBlock(device.mac) else openRouterAdmin()
-                            }
-                        },
-                        onBlock = {
-                            if (state.isPaired) onBlock(device.mac) else openRouterAdmin()
-                        },
-                        onAdmin = openRouterAdmin
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DeviceCard(
-    displayName: String,
-    device: LanDevice,
-    isPaused: Boolean,
-    onPauseToggle: () -> Unit,
-    onBlock: () -> Unit,
-    onAdmin: () -> Unit
-) {
-    val effectiveStatus = if (isPaused) "Paused" else device.status
-    val statusColor = when (effectiveStatus.lowercase()) {
-        "online" -> NgQualityGood
-        "paused", "limited" -> NgQualityFair
-        "blocked" -> NgQualityPoor
-        else -> NgTextMuted
-    }
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = NgSurface),
-        border = BorderStroke(1.dp, NgBorder),
-        shape = RoundedCornerShape(12.dp)
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = displayName,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    color = NgTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(statusColor.copy(alpha = 0.16f))
-                        .padding(horizontal = 10.dp, vertical = 3.dp)
-                ) {
-                    Text(effectiveStatus, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = statusColor)
-                }
-            }
-
-            Text(
-                text = "IP: ${device.ip}  •  MAC: ${device.mac}",
-                fontSize = 12.sp,
-                color = NgTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text("First connected: ${device.firstSeenUtc}", fontSize = 11.sp, color = NgTextMuted)
-
-            Spacer(Modifier.height(6.dp))
-
-            // Solid Color Buttons (No Gradients)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = onPauseToggle,
-                    modifier = Modifier.weight(1f).height(36.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFF59E0B),
-                        contentColor = Color(0xFF0D1117)
-                    ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                ) {
-                    Text(if (isPaused) "Resume" else "Pause", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-
-                Button(
-                    onClick = onBlock,
-                    modifier = Modifier.weight(1f).height(36.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFEF4444),
-                        contentColor = Color.White
-                    ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                ) {
-                    Text("Block", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-
-                Button(
-                    onClick = onAdmin,
-                    modifier = Modifier.weight(1f).height(36.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF3B82F6),
-                        contentColor = Color.White
-                    ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                ) {
-                    Text("Admin", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
-}
+    fun triggerFullScan() {
+        onRefresh()
+        if (!isDeepScanning) {
