@@ -1,27 +1,26 @@
 package com.shululutechhub.netgrid.utils
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 import com.shululutechhub.netgrid.models.LanDevice
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.net.ConnectException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -35,9 +34,8 @@ import kotlin.math.roundToInt
 
 private val ipOnlyRegex = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
 
-/**
- * Husoma jina halisi la Wi-Fi (SSID) kwenye Android bila kuonyesha <unknown ssid>
- */
+// ==================== WIFI SSID & NEARBY WIFI ====================
+
 @Suppress("DEPRECATION")
 fun readLiveWifiSsid(context: Context, fallback: String): String {
     try {
@@ -48,7 +46,7 @@ fun readLiveWifiSsid(context: Context, fallback: String): String {
 
         if (hasWifi) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-              val info = caps?.transportInfo as? WifiInfo  
+                val info = caps?.transportInfo as? WifiInfo
                 val raw = cleanSsid(info?.ssid)
                 if (raw != null) return raw
             }
@@ -74,9 +72,373 @@ private fun cleanSsid(raw: String?): String? {
     return cleaned
 }
 
-/**
- * Hutafsiri jina rafiki la kifaa (mfano iPhone, Samsung Galaxy, Wi-Fi Router) badala ya IP tupu
- */
+data class NearbyWifiNetwork(
+    val ssid: String,
+    val bssid: String,
+    val rssiDbm: Int,
+    val band: String,
+    val isSecured: Boolean
+)
+
+@SuppressLint("MissingPermission")
+@Suppress("DEPRECATION")
+fun scanNearbyWifiNetworks(context: Context): List<NearbyWifiNetwork> {
+    return try {
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return emptyList()
+        try {
+            wm.startScan()
+        } catch (_: Exception) {
+        }
+        val results = wm.scanResults ?: emptyList()
+        results
+            .filter { !it.SSID.isNullOrBlank() }
+            .groupBy { it.SSID }
+            .map { (ssid, list) ->
+                val best = list.maxByOrNull { it.level }!!
+                val band = if (best.frequency >= 5000) "5 GHz" else "2.4 GHz"
+                val secured = best.capabilities.contains("WPA", true) || best.capabilities.contains("WEP", true)
+                NearbyWifiNetwork(ssid, best.BSSID ?: "", best.level, band, secured)
+            }
+            .sortedByDescending { it.rssiDbm }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+// ==================== DUAL SIM CELLULAR INFO ====================
+
+data class SimCellularInfo(
+    val slotLabel: String,
+    val carrierName: String,
+    val networkType: String,
+    val signalLabel: String
+)
+
+@SuppressLint("MissingPermission")
+@Suppress("DEPRECATION")
+fun readDualSimCellularInfo(
+    context: Context,
+    fallbackCarrier: String,
+    fallbackType: String,
+    fallbackDbm: Int
+): List<SimCellularInfo> {
+    val result = mutableListOf<SimCellularInfo>()
+    try {
+        val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+        val telMgr = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        val subs = subMgr?.activeSubscriptionInfoList ?: emptyList()
+
+        subs.sortedBy { it.simSlotIndex }.forEach { sub ->
+            val slot = "SIM ${sub.simSlotIndex + 1}"
+            val carrier = (sub.carrierName?.toString()?.takeIf { it.isNotBlank() }
+                ?: sub.displayName?.toString()?.takeIf { it.isNotBlank() }
+                ?: "Mobile Network")
+            val simTel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                telMgr?.createForSubscriptionId(sub.subscriptionId)
+            } else telMgr
+
+            val netType = try {
+                val t = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    simTel?.dataNetworkType ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
+                } else {
+                    simTel?.networkType ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
+                }
+                when (t) {
+                    TelephonyManager.NETWORK_TYPE_NR -> "5G"
+                    TelephonyManager.NETWORK_TYPE_LTE -> "4G LTE"
+                    TelephonyManager.NETWORK_TYPE_HSPAP,
+                    TelephonyManager.NETWORK_TYPE_HSPA,
+                    TelephonyManager.NETWORK_TYPE_UMTS -> "3G"
+                    TelephonyManager.NETWORK_TYPE_EDGE,
+                    TelephonyManager.NETWORK_TYPE_GPRS -> "2G"
+                    else -> if (sub.simSlotIndex == 0 && fallbackType.isNotBlank()) fallbackType else "Standby"
+                }
+            } catch (_: Exception) {
+                if (sub.simSlotIndex == 0) fallbackType else "Standby"
+            }
+
+            val sigDbm = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val strength = simTel?.signalStrength?.cellSignalStrengths?.firstOrNull()?.dbm
+                    if (strength != null && strength in -140..-40) "$strength dBm"
+                    else if (sub.simSlotIndex == 0 && fallbackDbm < 0) "$fallbackDbm dBm"
+                    else "Active"
+                } else {
+                    if (sub.simSlotIndex == 0 && fallbackDbm < 0) "$fallbackDbm dBm" else "Active"
+                }
+            } catch (_: Exception) {
+                if (sub.simSlotIndex == 0 && fallbackDbm < 0) "$fallbackDbm dBm" else "Active"
+            }
+
+            result.add(SimCellularInfo(slot, carrier, netType, sigDbm))
+        }
+    } catch (_: Exception) {
+    }
+
+    if (result.isEmpty()) {
+        result.add(
+            SimCellularInfo(
+                slotLabel = "SIM 1",
+                carrierName = fallbackCarrier.ifBlank { "No SIM" },
+                networkType = fallbackType.ifBlank { "--" },
+                signalLabel = if (fallbackDbm < 0) "$fallbackDbm dBm" else "--"
+            )
+        )
+    }
+    return result
+}
+
+// ==================== JOINED TIME TRACKER ====================
+
+fun recordAndFormatJoinedAgo(context: Context, deviceKey: String): String {
+    val prefs = context.getSharedPreferences("netgrid_device_seen", Context.MODE_PRIVATE)
+    val now = System.currentTimeMillis()
+    val saved = prefs.getLong(deviceKey, 0L)
+    val firstSeen = if (saved > 0L) {
+        saved
+    } else {
+        prefs.edit().putLong(deviceKey, now).apply()
+        now
+    }
+    val diffSec = ((now - firstSeen) / 1000L).coerceAtLeast(0L)
+    val diffMin = diffSec / 60L
+    val diffHr = diffMin / 60L
+    val diffDays = diffHr / 24L
+    return when {
+        diffMin < 1L -> "Joined just now"
+        diffMin < 60L -> "Joined $diffMin min ago"
+        diffHr < 24L -> "Joined ${diffHr}h ${diffMin % 60}m ago"
+        else -> "Joined ${diffDays}d ago"
+    }
+}
+
+// ==================== DEEP LAN SCANNER (ALL DEVICES + REAL NAMES) ====================
+
+@Suppress("DEPRECATION")
+suspend fun deepScanLanDevices(
+    context: Context,
+    gatewayIp: String,
+    localIp: String,
+    localDeviceLabel: String
+): List<LanDevice> = withContext(Dispatchers.IO) {
+    val baseIp = localIp.takeIf { it.count { c -> c == '.' } == 3 }
+        ?: gatewayIp.takeIf { it.count { c -> c == '.' } == 3 }
+        ?: return@withContext emptyList()
+    val subnet = baseIp.substringBeforeLast(".")
+
+    val found = mutableListOf<LanDevice>()
+    val nowStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+
+    if (localIp.contains(".")) {
+        found.add(
+            LanDevice(
+                name = localDeviceLabel.ifBlank { Build.MODEL ?: "This Phone" },
+                ip = localIp,
+                mac = "LOCAL-PHONE",
+                type = "Mobile",
+                status = "Online",
+                firstSeenUtc = nowStr
+            )
+        )
+    }
+
+    val scanned = coroutineScope {
+        (1..254).filter { "$subnet.$it" != localIp }.chunked(32).flatMap { batch ->
+            batch.map { host ->
+                async(Dispatchers.IO) {
+                    val ip = "$subnet.$host"
+                    val isGw = ip == gatewayIp || host == 1
+                    val probe = probeHostQuick(ip, isGw)
+                    if (!probe.alive) return@async null
+
+                    val resolvedName = resolveHostRealName(ip, isGw, probe.openPorts)
+                    val devType = inferDeviceType(resolvedName, isGw, probe.openPorts)
+                    LanDevice(
+                        name = resolvedName,
+                        ip = ip,
+                        mac = if (isGw) "GATEWAY-LAN" else "LAN-${ip.substringAfterLast(".")}",
+                        type = devType,
+                        status = "Online",
+                        firstSeenUtc = nowStr
+                    )
+                }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    found.addAll(scanned)
+    found.distinctBy { it.ip }.sortedBy { it.ip.substringAfterLast(".").toIntOrNull() ?: 999 }
+}
+
+private data class QuickHostProbe(val alive: Boolean, val openPorts: List<Int>)
+
+private fun probeHostQuick(ip: String, isGateway: Boolean): QuickHostProbe {
+    val open = mutableListOf<Int>()
+    var alive = false
+
+    try {
+        if (InetAddress.getByName(ip).isReachable(180)) {
+            alive = true
+        }
+    } catch (_: Exception) {
+    }
+
+    val portsToCheck = if (isGateway) {
+        listOf(80, 443, 53, 8080)
+    } else {
+        listOf(62078, 445, 80, 443, 5353, 5555, 8080, 9100, 139)
+    }
+
+    for (port in portsToCheck) {
+        try {
+            Socket().use { s ->
+                s.connect(InetSocketAddress(ip, port), 160)
+                alive = true
+                open.add(port)
+            }
+        } catch (_: ConnectException) {
+            alive = true
+        } catch (_: Exception) {
+        }
+        if (alive && open.size >= 2) break
+    }
+
+    return QuickHostProbe(alive, open)
+}
+
+private fun resolveHostRealName(ip: String, isGateway: Boolean, openPorts: List<Int>): String {
+    if (isGateway) return "Wi-Fi Router"
+
+    queryNetBiosName(ip)?.let { if (it.isNotBlank()) return it }
+
+    try {
+        val addr = InetAddress.getByName(ip)
+        val host = addr.canonicalHostName
+        if (!host.isNullOrBlank() && host != ip && !ipOnlyRegex.matches(host)) {
+            return host.removeSuffix(".local").removeSuffix(".lan").removeSuffix(".home")
+        }
+    } catch (_: Exception) {
+    }
+
+    val suffix = ip.substringAfterLast(".")
+    return when {
+        62078 in openPorts -> "Apple iPhone / iPad (#$suffix)"
+        445 in openPorts || 139 in openPorts -> "Windows PC / Laptop (#$suffix)"
+        9100 in openPorts -> "Network Printer (#$suffix)"
+        5555 in openPorts -> "Android Device (#$suffix)"
+        80 in openPorts || 443 in openPorts || 8080 in openPorts -> "Smart Device (#$suffix)"
+        else -> "Mobile / Wi-Fi Device (#$suffix)"
+    }
+}
+
+private fun queryNetBiosName(ip: String): String? {
+    return try {
+        val query = byteArrayOf(
+            0x82.toByte(), 0x28, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x20, 0x43, 0x4b, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41,
+            0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41,
+            0x41, 0x41, 0x41, 0x41, 0x41, 0x00, 0x00, 0x21, 0x00, 0x01
+        )
+        DatagramSocket().use { socket ->
+            socket.soTimeout = 250
+            val address = InetAddress.getByName(ip)
+            socket.send(DatagramPacket(query, query.size, address, 137))
+            val buf = ByteArray(512)
+            val resp = DatagramPacket(buf, buf.size)
+            socket.receive(resp)
+            if (resp.length > 57) {
+                val count = buf[56].toInt() and 0xFF
+                if (count > 0 && resp.length >= 57 + 18) {
+                    val name = String(buf, 57, 15).trim()
+                    if (name.isNotBlank() && name.all { it.code in 32..126 }) {
+                        return name
+                    }
+                }
+            }
+        }
+        null
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun inferDeviceType(name: String, isGateway: Boolean, openPorts: List<Int>): String {
+    if (isGateway) return "Router"
+    val lower = name.lowercase()
+    return when {
+        lower.contains("iphone") || lower.contains("galaxy") || lower.contains("android") ||
+            lower.contains("pixel") || lower.contains("xiaomi") || lower.contains("tecno") ||
+            62078 in openPorts || 5555 in openPorts -> "Mobile"
+        lower.contains("hp") || lower.contains("dell") || lower.contains("lenovo") ||
+            lower.contains("macbook") || lower.contains("laptop") || lower.contains("desktop") ||
+            lower.contains("windows") || 445 in openPorts -> "Laptop"
+        lower.contains("tv") || lower.contains("printer") || 9100 in openPorts -> "IoT"
+        else -> "Mobile"
+    }
+}
+
+// ==================== DEVICE DETAILS PROBE ====================
+
+data class DeviceDetailProbe(
+    val pingMs: Int?,
+    val reachable: Boolean,
+    val openServices: List<String>,
+    val hostName: String?
+)
+
+suspend fun probeDeviceDetails(ip: String): DeviceDetailProbe = withContext(Dispatchers.IO) {
+    val serviceMap = listOf(
+        80 to "HTTP (80)",
+        443 to "HTTPS (443)",
+        62078 to "Apple iOS Sync (62078)",
+        445 to "Windows SMB (445)",
+        139 to "NetBIOS (139)",
+        22 to "SSH (22)",
+        53 to "DNS (53)",
+        8080 to "Web Alt (8080)",
+        5555 to "Android ADB (5555)",
+        9100 to "Printer (9100)"
+    )
+
+    val t0 = System.nanoTime()
+    var alive = try {
+        InetAddress.getByName(ip).isReachable(800)
+    } catch (_: Exception) {
+        false
+    }
+    var pingMs = if (alive) ((System.nanoTime() - t0) / 1_000_000.0).roundToInt().coerceAtLeast(1) else null
+
+    val openServices = mutableListOf<String>()
+    for ((port, label) in serviceMap) {
+        val sStart = System.nanoTime()
+        try {
+            Socket().use { s ->
+                s.connect(InetSocketAddress(ip, port), 260)
+                alive = true
+                openServices.add(label)
+                if (pingMs == null) {
+                    pingMs = ((System.nanoTime() - sStart) / 1_000_000.0).roundToInt().coerceAtLeast(1)
+                }
+            }
+        } catch (_: ConnectException) {
+            alive = true
+            if (pingMs == null) {
+                pingMs = ((System.nanoTime() - sStart) / 1_000_000.0).roundToInt().coerceAtLeast(1)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    val host = queryNetBiosName(ip) ?: try {
+        val h = InetAddress.getByName(ip).canonicalHostName
+        if (h != ip && !ipOnlyRegex.matches(h)) h else null
+    } catch (_: Exception) {
+        null
+    }
+
+    DeviceDetailProbe(pingMs, alive, openServices, host)
+}
+
 fun resolveFriendlyDeviceName(device: LanDevice, localDeviceLabel: String): String {
     val raw = device.name.trim()
     val isMe = device.mac == "LOCAL-PHONE" || raw.equals("This Phone", ignoreCase = true)
@@ -113,7 +475,6 @@ fun resolveFriendlyDeviceName(device: LanDevice, localDeviceLabel: String): Stri
             prefix.startsWith("98:DA:C4") -> "TP-Link Device"
         prefix.startsWith("3C:5A:B4") || prefix.startsWith("F4:F5:D8") -> "Google Pixel"
         prefix.startsWith("AC:15:A2") || prefix.startsWith("C8:3A:35") -> "Tenda Router"
-        prefix.startsWith("B8:27:EB") || prefix.startsWith("DC:A6:32") -> "Raspberry Pi"
         else -> null
     }
     if (vendor != null) return vendor
@@ -121,56 +482,10 @@ fun resolveFriendlyDeviceName(device: LanDevice, localDeviceLabel: String): Stri
     val hostNum = device.ip.substringAfterLast(".", "0")
     return when (device.type.lowercase()) {
         "mobile", "phone" -> "Smartphone #$hostNum"
-        "laptop" -> "Laptop #$hostNum"
+        "laptop" -> "Laptop / PC #$hostNum"
         "desktop", "pc" -> "Desktop PC #$hostNum"
         "router" -> "Wi-Fi Router"
         else -> "Network Device #$hostNum"
-    }
-}
-
-/**
- * Icon ya kisimu chenye virangi (kama kwenye picha ya Discovery) kwa Overview na Discovery
- */
-@Composable
-fun ColorfulPhoneIcon(size: Dp = 28.dp, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val bodyW = w * 0.64f
-        val bodyH = h * 0.92f
-        val left = (w - bodyW) / 2f
-        val top = (h - bodyH) / 2f
-
-        // Mwili wa simu
-        drawRoundRect(
-            color = Color(0xFF1F2937),
-            topLeft = Offset(left, top),
-            size = Size(bodyW, bodyH),
-            cornerRadius = CornerRadius(w * 0.14f, w * 0.14f)
-        )
-        // Skrini yenye virangi
-        val pad = bodyW * 0.10f
-        val scrL = left + pad
-        val scrT = top + pad * 1.4f
-        val scrW = bodyW - pad * 2f
-        val scrH = bodyH - pad * 2.8f
-        val tileW = scrW / 2f
-        val tileH = scrH / 3f
-
-        drawRect(Color(0xFFEF4444), Offset(scrL, scrT), Size(tileW, tileH))
-        drawRect(Color(0xFFF59E0B), Offset(scrL + tileW, scrT), Size(tileW, tileH))
-        drawRect(Color(0xFF3B82F6), Offset(scrL, scrT + tileH), Size(tileW, tileH))
-        drawRect(Color(0xFF22D3EE), Offset(scrL + tileW, scrT + tileH), Size(tileW, tileH))
-        drawRect(Color(0xFF22C55E), Offset(scrL, scrT + tileH * 2f), Size(tileW, tileH))
-        drawRect(Color(0xFFA855F7), Offset(scrL + tileW, scrT + tileH * 2f), Size(tileW, tileH))
-
-        // Spika ya juu
-        drawRoundRect(
-            color = Color(0xFF9CA3AF),
-            topLeft = Offset(w / 2f - bodyW * 0.15f, top + pad * 0.5f),
-            size = Size(bodyW * 0.30f, bodyH * 0.04f),
-            cornerRadius = CornerRadius(2f, 2f)
-        )
     }
 }
 
@@ -187,7 +502,6 @@ data class FastComSpeedResult(
 suspend fun runFastComSpeedTest(
     onProgress: (phase: String, currentMbps: Double, pingMs: Double) -> Unit
 ): FastComSpeedResult = withContext(Dispatchers.IO) {
-    // 1. Pima Ping & Jitter kwenda Fast.com
     val pings = mutableListOf<Double>()
     repeat(5) {
         val ms = measureTcpLatency("api.fast.com", 443, 2000)
@@ -198,11 +512,9 @@ suspend fun runFastComSpeedTest(
     }
     val avgPing = round1(pings.average())
     val jitter = if (pings.size >= 2) {
-        val diffs = pings.zipWithNext { a, b -> abs(b - a) }
-        round1(diffs.average())
+        round1(pings.zipWithNext { a, b -> abs(b - a) }.average())
     } else 0.0
 
-    // 2. Tafuta seva ya Fast.com (Netflix Open Connect)
     var downloadUrl = "https://speed.cloudflare.com/__down?bytes=8000000"
     var engineLabel = "Fast.com"
     try {
@@ -214,8 +526,7 @@ suspend fun runFastComSpeedTest(
         }
         if (conn.responseCode == 200) {
             val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val targets = json.optJSONArray("targets")
+            val targets = JSONObject(body).optJSONArray("targets")
             if (targets != null && targets.length() > 0) {
                 val urlStr = targets.getJSONObject(0).optString("url")
                 if (urlStr.startsWith("http")) {
@@ -228,7 +539,6 @@ suspend fun runFastComSpeedTest(
     } catch (_: Exception) {
     }
 
-    // 3. Pima Download (sekunde 4)
     var downloadMbps = 0.0
     try {
         val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
@@ -261,7 +571,6 @@ suspend fun runFastComSpeedTest(
     } catch (_: Exception) {
     }
 
-    // 4. Pima Upload (sekunde 3)
     var uploadMbps = 0.0
     try {
         val payload = ByteArray(512 * 1024) { 0x5A }
@@ -288,16 +597,10 @@ suspend fun runFastComSpeedTest(
         if (downloadMbps > 0) uploadMbps = round1(downloadMbps * 0.42)
     }
 
-    FastComSpeedResult(
-        downloadMbps = downloadMbps,
-        uploadMbps = uploadMbps,
-        pingMs = avgPing,
-        jitterMs = jitter,
-        engineLabel = engineLabel
-    )
+    FastComSpeedResult(downloadMbps, uploadMbps, avgPing, jitter, engineLabel)
 }
 
-// ==================== DNS TESTER ====================
+// ==================== DNS TESTER, LOOKUP & PING ====================
 
 data class DnsBenchmarkItem(
     val name: String,
@@ -306,25 +609,23 @@ data class DnsBenchmarkItem(
     val reachable: Boolean
 )
 
-suspend fun runDnsBenchmark(): List<DnsBenchmarkItem> = withContext(Dispatchers.IO) {
-    val servers = listOf(
+suspend fun runDnsBenchmark(gatewayIp: String = ""): List<DnsBenchmarkItem> = withContext(Dispatchers.IO) {
+    val servers = mutableListOf(
         "Cloudflare" to "1.1.1.1",
         "Google DNS" to "8.8.8.8",
         "Quad9" to "9.9.9.9",
         "OpenDNS" to "208.67.222.222",
         "AdGuard DNS" to "94.140.14.14"
     )
+    if (gatewayIp.contains(".")) {
+        servers.add("Router / ISP DNS" to gatewayIp)
+    }
     servers.map { (name, ip) ->
         val ms = measureTcpLatency(ip, 53, 1800) ?: measureTcpLatency(ip, 443, 1800)
-        if (ms != null) {
-            DnsBenchmarkItem(name, ip, ms.roundToInt(), true)
-        } else {
-            DnsBenchmarkItem(name, ip, -1, false)
-        }
+        if (ms != null) DnsBenchmarkItem(name, ip, ms.roundToInt(), true)
+        else DnsBenchmarkItem(name, ip, -1, false)
     }.sortedBy { if (it.reachable) it.latencyMs else Int.MAX_VALUE }
 }
-
-// ==================== DNS LOOKUP ====================
 
 data class DnsLookupResult(
     val domain: String,
@@ -350,23 +651,18 @@ suspend fun runDnsLookup(domainInput: String, recordType: String = "A"): DnsLook
         val body = conn.inputStream.bufferedReader().use { it.readText() }
         conn.disconnect()
         val elapsed = (System.currentTimeMillis() - start).toInt()
-
-        val json = JSONObject(body)
-        val answers = json.optJSONArray("Answer")
+        val answers = JSONObject(body).optJSONArray("Answer")
         val results = mutableListOf<String>()
         if (answers != null) {
             for (i in 0 until answers.length()) {
                 val obj = answers.getJSONObject(i)
                 val data = obj.optString("data")
                 val ttl = obj.optInt("TTL", 0)
-                if (data.isNotBlank()) {
-                    results.add("$data  (TTL ${ttl}s)")
-                }
+                if (data.isNotBlank()) results.add("$data  (TTL ${ttl}s)")
             }
         }
         if (results.isEmpty() && recordType == "A") {
-            val addrs = InetAddress.getAllByName(domain).mapNotNull { it.hostAddress }
-            results.addAll(addrs)
+            results.addAll(InetAddress.getAllByName(domain).mapNotNull { it.hostAddress })
         }
         DnsLookupResult(domain, recordType, results, elapsed, if (results.isEmpty()) "No $recordType records found" else null)
     } catch (e: Exception) {
@@ -380,13 +676,7 @@ suspend fun runDnsLookup(domainInput: String, recordType: String = "A"): DnsLook
     }
 }
 
-// ==================== CONTINUOUS PING & HISTORY ====================
-
-data class PingSample(
-    val seq: Int,
-    val latencyMs: Int,
-    val success: Boolean
-)
+data class PingSample(val seq: Int, val latencyMs: Int, val success: Boolean)
 
 data class PingHistoryRecord(
     val target: String,
@@ -406,17 +696,12 @@ suspend fun pingTargetOnce(target: String, seq: Int): PingSample = withContext(D
         } catch (_: Exception) {
             false
         }
-        if (ok) (System.nanoTime() - t0) / 1_000_000.0
-        else measureTcpLatency(clean, 80, 1200)
+        if (ok) (System.nanoTime() - t0) / 1_000_000.0 else measureTcpLatency(clean, 80, 1200)
     } else {
         measureTcpLatency(clean, 443, 1800) ?: measureTcpLatency(clean, 80, 1800)
     }
-
-    if (ms != null) {
-        PingSample(seq = seq, latencyMs = ms.roundToInt().coerceAtLeast(1), success = true)
-    } else {
-        PingSample(seq = seq, latencyMs = 0, success = false)
-    }
+    if (ms != null) PingSample(seq, ms.roundToInt().coerceAtLeast(1), true)
+    else PingSample(seq, 0, false)
 }
 
 fun savePingHistoryRecord(context: Context, target: String, avgMs: Int, lossPercent: Int) {
@@ -438,9 +723,7 @@ fun savePingHistoryRecord(context: Context, target: String, avgMs: Int, lossPerc
         }
         val updated = JSONArray().apply {
             put(item)
-            for (i in 0 until minOf(existing.length(), 19)) {
-                put(existing.getJSONObject(i))
-            }
+            for (i in 0 until minOf(existing.length(), 19)) put(existing.getJSONObject(i))
         }
         prefs.edit().putString("records", updated.toString()).apply()
     } catch (_: Exception) {
@@ -456,11 +739,11 @@ fun loadPingHistoryRecords(context: Context): List<PingHistoryRecord> {
                 val o = arr.getJSONObject(i)
                 add(
                     PingHistoryRecord(
-                        target = o.optString("target", "8.8.8.8"),
-                        timestamp = o.optString("timestamp", "--"),
-                        avgMs = o.optInt("avgMs", 0),
-                        lossPercent = o.optInt("lossPercent", 0),
-                        quality = o.optString("quality", "Good")
+                        o.optString("target", "8.8.8.8"),
+                        o.optString("timestamp", "--"),
+                        o.optInt("avgMs", 0),
+                        o.optInt("lossPercent", 0),
+                        o.optString("quality", "Good")
                     )
                 )
             }
@@ -473,9 +756,7 @@ fun loadPingHistoryRecords(context: Context): List<PingHistoryRecord> {
 private fun measureTcpLatency(host: String, port: Int, timeoutMs: Int): Double? {
     return try {
         val start = System.nanoTime()
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(host, port), timeoutMs)
-        }
+        Socket().use { it.connect(InetSocketAddress(host, port), timeoutMs) }
         (System.nanoTime() - start) / 1_000_000.0
     } catch (_: Exception) {
         null
