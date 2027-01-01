@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Devices
@@ -51,8 +52,18 @@ private data class ScannedBluetoothItem(
     val name: String,
     val address: String,
     val rssi: Int?,
-    val isPaired: Boolean
+    val statusLabel: String, // "Connected", "Saved", "Nearby"
+    val isConnected: Boolean
 )
+
+private fun isBluetoothDeviceCurrentlyConnected(device: BluetoothDevice): Boolean {
+    return try {
+        val method = device.javaClass.getMethod("isConnected")
+        method.invoke(device) as? Boolean == true
+    } catch (_: Exception) {
+        false
+    }
+}
 
 @SuppressLint("MissingPermission")
 @Composable
@@ -70,12 +81,12 @@ fun PairingScreen(
     var selectedMode by remember { mutableStateOf("WiFi") }
     var reverseSort by remember { mutableStateOf(false) }
 
-    // Wi-Fi Discovery states
-    var nearbyWifis by remember { mutableStateOf<List<NearbyWifiNetwork>>(emptyList()) }
-    var deepDevices by remember { mutableStateOf<List<LanDevice>>(emptyList()) }
+    // Wi-Fi Discovery (hutumia Session Cache ili visipotee ukibadilisha tab)
+    var nearbyWifis by remember { mutableStateOf(NetGridSessionCache.nearbyWifis) }
+    var deepDevices by remember { mutableStateOf(NetGridSessionCache.lanDevices) }
     var isScanningWifi by remember { mutableStateOf(false) }
 
-    // Bluetooth Discovery states (ndani ya app)
+    // Bluetooth Discovery states
     val btAdapter = remember {
         try {
             (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
@@ -85,31 +96,37 @@ fun PairingScreen(
     }
     var btEnabled by remember { mutableStateOf(btAdapter?.isEnabled == true) }
     var isScanningBt by remember { mutableStateOf(false) }
-    var pairedBtList by remember { mutableStateOf<List<ScannedBluetoothItem>>(emptyList()) }
+    var connectedBtList by remember { mutableStateOf<List<ScannedBluetoothItem>>(emptyList()) }
+    var savedBtList by remember { mutableStateOf<List<ScannedBluetoothItem>>(emptyList()) }
     var nearbyBtList by remember { mutableStateOf<List<ScannedBluetoothItem>>(emptyList()) }
 
-    fun loadPairedBluetooth() {
+    fun loadBondedBluetooth() {
         btEnabled = try { btAdapter?.isEnabled == true } catch (_: Exception) { false }
         if (!btEnabled) {
-            pairedBtList = emptyList()
+            connectedBtList = emptyList()
+            savedBtList = emptyList()
             return
         }
-        pairedBtList = try {
+        val allBonded = try {
             btAdapter?.bondedDevices.orEmpty().map { d ->
+                val active = isBluetoothDeviceCurrentlyConnected(d)
                 ScannedBluetoothItem(
                     name = d.name?.takeIf { it.isNotBlank() } ?: "Bluetooth Device",
                     address = d.address ?: "--",
                     rssi = null,
-                    isPaired = true
+                    statusLabel = if (active) "Connected" else "Saved",
+                    isConnected = active
                 )
             }
         } catch (_: Exception) {
             emptyList()
         }
+        connectedBtList = allBonded.filter { it.isConnected }
+        savedBtList = allBonded.filter { !it.isConnected }
     }
 
     fun startBluetoothScanInApp() {
-        loadPairedBluetooth()
+        loadBondedBluetooth()
         if (!btEnabled) return
         try {
             nearbyBtList = emptyList()
@@ -121,12 +138,11 @@ fun PairingScreen(
         }
     }
 
-    // Receiver ya Bluetooth Discovery ndani ya app
     DisposableEffect(selectedMode) {
         if (selectedMode != "Bluetooth") {
             onDispose { }
         } else {
-            loadPairedBluetooth()
+            loadBondedBluetooth()
             val receiver = object : BroadcastReceiver() {
                 @Suppress("DEPRECATION")
                 override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -137,17 +153,15 @@ fun PairingScreen(
                                 .takeIf { it != Short.MIN_VALUE }?.toInt()
                             val addr = dev.address ?: return
                             val name = try { dev.name?.takeIf { it.isNotBlank() } } catch (_: Exception) { null } ?: "Bluetooth Device"
-                            val item = ScannedBluetoothItem(name, addr, rssi, isPaired = false)
+                            val item = ScannedBluetoothItem(name, addr, rssi, statusLabel = "Nearby", isConnected = false)
                             if (nearbyBtList.none { it.address == addr }) {
                                 nearbyBtList = nearbyBtList + item
                             }
                         }
-                        BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
-                            isScanningBt = false
-                        }
-                        BluetoothAdapter.ACTION_STATE_CHANGED -> {
-                            loadPairedBluetooth()
-                        }
+                        BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> isScanningBt = false
+                        BluetoothAdapter.ACTION_STATE_CHANGED,
+                        BluetoothDevice.ACTION_ACL_CONNECTED,
+                        BluetoothDevice.ACTION_ACL_DISCONNECTED -> loadBondedBluetooth()
                     }
                 }
             }
@@ -155,6 +169,8 @@ fun PairingScreen(
                 addAction(BluetoothDevice.ACTION_FOUND)
                 addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
                 addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+                addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+                addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
             }
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -165,14 +181,8 @@ fun PairingScreen(
             } catch (_: Exception) {
             }
             onDispose {
-                try {
-                    btAdapter?.cancelDiscovery()
-                } catch (_: Exception) {
-                }
-                try {
-                    context.unregisterReceiver(receiver)
-                } catch (_: Exception) {
-                }
+                try { btAdapter?.cancelDiscovery() } catch (_: Exception) { }
+                try { context.unregisterReceiver(receiver) } catch (_: Exception) { }
             }
         }
     }
@@ -199,8 +209,8 @@ fun PairingScreen(
 
     LaunchedEffect(selectedMode) {
         if (selectedMode == "WiFi") {
-            nearbyWifis = scanNearbyWifiNetworks(context)
-            if (deepDevices.isEmpty() && state.wifiFactors.localIp.contains(".")) {
+            if (nearbyWifis.isEmpty()) nearbyWifis = scanNearbyWifiNetworks(context)
+            if (!NetGridSessionCache.hasScannedOnce && state.wifiFactors.localIp.contains(".")) {
                 triggerWifiRefresh()
             }
         }
@@ -255,7 +265,6 @@ fun PairingScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             Spacer(Modifier.height(12.dp))
 
-            // Swichi ya WiFi / Bluetooth
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = NgSurface),
@@ -263,47 +272,23 @@ fun PairingScreen(
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Row(modifier = Modifier.fillMaxWidth().padding(5.dp)) {
-                    DiscoveryModeToggle(
-                        label = "WiFi",
-                        icon = Icons.Default.Wifi,
-                        selected = selectedMode == "WiFi",
-                        onClick = { selectedMode = "WiFi" },
-                        modifier = Modifier.weight(1f)
-                    )
-                    DiscoveryModeToggle(
-                        label = "Bluetooth",
-                        icon = Icons.Default.Bluetooth,
-                        selected = selectedMode == "Bluetooth",
-                        onClick = { selectedMode = "Bluetooth" },
-                        modifier = Modifier.weight(1f)
-                    )
+                    DiscoveryModeToggle("WiFi", Icons.Default.Wifi, selectedMode == "WiFi", { selectedMode = "WiFi" }, Modifier.weight(1f))
+                    DiscoveryModeToggle("Bluetooth", Icons.Default.Bluetooth, selectedMode == "Bluetooth", { selectedMode = "Bluetooth" }, Modifier.weight(1f))
                 }
             }
 
             if (selectedMode == "Bluetooth") {
                 if (!btEnabled) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 24.dp),
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Devices,
-                            contentDescription = null,
-                            tint = NgQualityExcellent.copy(alpha = 0.55f),
-                            modifier = Modifier.size(72.dp)
-                        )
+                        Icon(Icons.Default.Devices, contentDescription = null, tint = NgQualityExcellent.copy(alpha = 0.55f), modifier = Modifier.size(72.dp))
                         Spacer(Modifier.height(20.dp))
                         Text("Bluetooth Disabled", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
                         Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "Enable Bluetooth to scan and list nearby devices directly inside NetGrid.",
-                            fontSize = 14.sp,
-                            color = NgTextSecondary,
-                            textAlign = TextAlign.Center
-                        )
+                        Text("Enable Bluetooth to scan and list nearby devices directly inside NetGrid.", fontSize = 14.sp, color = NgTextSecondary, textAlign = TextAlign.Center)
                         Spacer(Modifier.height(28.dp))
                         Button(
                             onClick = { openBluetoothEnable() },
@@ -325,19 +310,11 @@ fun PairingScreen(
                     ) {
                         Icon(Icons.Default.BluetoothSearching, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (isScanningBt) "Scanning Bluetooth..." else "Scan Nearby Bluetooth",
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
+                        Text(if (isScanningBt) "Scanning Bluetooth..." else "Scan Nearby Bluetooth", fontWeight = FontWeight.Bold, color = Color.White)
                     }
                     if (isScanningBt) {
                         Spacer(Modifier.height(6.dp))
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
-                            color = NgQualityExcellent,
-                            trackColor = NgElevated
-                        )
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)), color = NgQualityExcellent, trackColor = NgElevated)
                     }
 
                     Spacer(Modifier.height(12.dp))
@@ -346,60 +323,30 @@ fun PairingScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
-                        item {
-                            Text("Nearby Devices (${nearbyBtList.size})", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
-                            Spacer(Modifier.height(6.dp))
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = NgSurface),
-                                border = BorderStroke(1.dp, NgBorder),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                if (nearbyBtList.isEmpty()) {
-                                    Box(modifier = Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = if (isScanningBt) "Listening for nearby Bluetooth devices..." else "Tap Scan Nearby Bluetooth above.",
-                                            fontSize = 13.sp,
-                                            color = NgTextSecondary
-                                        )
-                                    }
-                                } else {
-                                    Column {
-                                        nearbyBtList.forEachIndexed { idx, item ->
-                                            BluetoothDeviceRow(item)
-                                            if (idx < nearbyBtList.lastIndex) {
-                                                HorizontalDivider(color = NgBorder.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = 14.dp))
-                                            }
-                                        }
-                                    }
-                                }
+                        if (connectedBtList.isNotEmpty()) {
+                            item {
+                                Text("Connected Now (${connectedBtList.size})", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = NgQualityGood)
+                                Spacer(Modifier.height(6.dp))
+                                BluetoothSectionCard(items = connectedBtList, emptyText = "")
                             }
                         }
 
                         item {
-                            Text("Paired Devices (${pairedBtList.size})", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
+                            Text("Nearby Devices (${nearbyBtList.size})", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
                             Spacer(Modifier.height(6.dp))
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = NgSurface),
-                                border = BorderStroke(1.dp, NgBorder),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                if (pairedBtList.isEmpty()) {
-                                    Box(modifier = Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
-                                        Text("No paired Bluetooth devices found.", fontSize = 13.sp, color = NgTextSecondary)
-                                    }
-                                } else {
-                                    Column {
-                                        pairedBtList.forEachIndexed { idx, item ->
-                                            BluetoothDeviceRow(item)
-                                            if (idx < pairedBtList.lastIndex) {
-                                                HorizontalDivider(color = NgBorder.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = 14.dp))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            BluetoothSectionCard(
+                                items = nearbyBtList,
+                                emptyText = if (isScanningBt) "Listening for nearby Bluetooth devices..." else "Tap Scan Nearby Bluetooth above."
+                            )
+                        }
+
+                        item {
+                            Text("Saved / Disconnected (${savedBtList.size})", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = NgTextSecondary)
+                            Spacer(Modifier.height(6.dp))
+                            BluetoothSectionCard(
+                                items = savedBtList,
+                                emptyText = "No saved Bluetooth devices."
+                            )
                         }
                     }
                 }
@@ -410,7 +357,6 @@ fun PairingScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(bottom = 86.dp)
                 ) {
-                    // Sehemu ya Ku-connect Wi-Fi
                     item {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
@@ -441,10 +387,7 @@ fun PairingScreen(
                                 } else {
                                     nearbyWifis.take(5).forEachIndexed { idx, net ->
                                         Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable { openWifiConnectPanel() }
-                                                .padding(vertical = 6.dp),
+                                            modifier = Modifier.fillMaxWidth().clickable { openWifiConnectPanel() }.padding(vertical = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Icon(Icons.Default.Wifi, contentDescription = null, tint = NgQualityGood, modifier = Modifier.size(18.dp))
@@ -453,23 +396,15 @@ fun PairingScreen(
                                                 Text(net.ssid, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = NgTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text("${net.band} • ${net.rssiDbm} dBm", fontSize = 11.sp, color = NgTextMuted)
                                             }
-                                            Icon(
-                                                imageVector = if (net.isSecured) Icons.Default.Lock else Icons.Default.LockOpen,
-                                                contentDescription = null,
-                                                tint = NgTextMuted,
-                                                modifier = Modifier.size(15.dp)
-                                            )
+                                            Icon(if (net.isSecured) Icons.Default.Lock else Icons.Default.LockOpen, contentDescription = null, tint = NgTextMuted, modifier = Modifier.size(15.dp))
                                         }
-                                        if (idx < minOf(nearbyWifis.size, 5) - 1) {
-                                            HorizontalDivider(color = NgBorder.copy(alpha = 0.45f))
-                                        }
+                                        if (idx < minOf(nearbyWifis.size, 5) - 1) HorizontalDivider(color = NgBorder.copy(alpha = 0.45f))
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Orodha ya vifaa kwenye Wi-Fi
                     item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -495,7 +430,7 @@ fun PairingScreen(
                             } else {
                                 Column {
                                     mergedLanDevices.forEachIndexed { index, device ->
-                                        val friendly = resolveFriendlyDeviceName(device, localDeviceLabel)
+                                        val friendly = resolveFriendlyDeviceName(device, localDeviceLabel, context)
                                         DiscoveryDeviceRow(displayName = friendly, device = device)
                                         if (index < mergedLanDevices.lastIndex) {
                                             HorizontalDivider(color = NgBorder.copy(alpha = 0.55f), modifier = Modifier.padding(horizontal = 14.dp))
@@ -516,9 +451,7 @@ fun PairingScreen(
                 shape = RoundedCornerShape(50),
                 color = NgElevated,
                 border = BorderStroke(1.dp, NgBorder),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 18.dp)
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp),
@@ -538,34 +471,57 @@ fun PairingScreen(
 }
 
 @Composable
-private fun BluetoothDeviceRow(item: ScannedBluetoothItem) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+private fun BluetoothSectionCard(items: List<ScannedBluetoothItem>, emptyText: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = NgSurface),
+        border = BorderStroke(1.dp, NgBorder),
+        shape = RoundedCornerShape(14.dp)
     ) {
-        Icon(
-            imageVector = Icons.Default.Bluetooth,
-            contentDescription = null,
-            tint = if (item.isPaired) NgQualityExcellent else NgCyanAccent,
-            modifier = Modifier.size(20.dp)
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(item.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = NgTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(item.address, fontSize = 11.sp, color = NgTextMuted)
-        }
-        if (item.rssi != null) {
-            Text("${item.rssi} dBm", fontSize = 12.sp, color = NgQualityGood, fontWeight = FontWeight.SemiBold)
-        } else if (item.isPaired) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(NgQualityExcellent.copy(alpha = 0.2f))
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-            ) {
-                Text("Paired", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = NgQualityExcellent)
+        if (items.isEmpty()) {
+            Box(modifier = Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
+                Text(emptyText, fontSize = 13.sp, color = NgTextSecondary)
+            }
+        } else {
+            Column {
+                items.forEachIndexed { idx, item ->
+                    val badgeColor = when {
+                        item.isConnected -> NgQualityGood
+                        item.statusLabel == "Nearby" -> NgCyanAccent
+                        else -> NgTextMuted
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (item.isConnected) Icons.Default.BluetoothConnected else Icons.Default.Bluetooth,
+                            contentDescription = null,
+                            tint = badgeColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = NgTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(item.address, fontSize = 11.sp, color = NgTextMuted)
+                        }
+                        if (item.rssi != null) {
+                            Text("${item.rssi} dBm", fontSize = 12.sp, color = NgQualityGood, fontWeight = FontWeight.SemiBold)
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(badgeColor.copy(alpha = 0.16f))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(item.statusLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = badgeColor)
+                            }
+                        }
+                    }
+                    if (idx < items.lastIndex) {
+                        HorizontalDivider(color = NgBorder.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = 14.dp))
+                    }
+                }
             }
         }
     }
@@ -606,9 +562,7 @@ private fun DiscoveryDeviceRow(displayName: String, device: LanDevice) {
     val isMe = device.mac == "LOCAL-PHONE" || device.name.contains("This Phone", true)
 
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 14.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
