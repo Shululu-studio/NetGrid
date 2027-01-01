@@ -25,16 +25,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SignalCellularAlt
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -52,7 +54,9 @@ import com.shululutechhub.netgrid.ui.screens.AnalyticsScreen
 import com.shululutechhub.netgrid.ui.screens.DevicesScreen
 import com.shululutechhub.netgrid.ui.screens.OverviewScreen
 import com.shululutechhub.netgrid.ui.screens.PairingScreen
+import com.shululutechhub.netgrid.ui.screens.ToolsScreen
 import com.shululutechhub.netgrid.ui.theme.*
+import com.shululutechhub.netgrid.utils.readLiveWifiSsid
 import com.shululutechhub.netgrid.viewmodel.NetGridUiState
 import com.shululutechhub.netgrid.viewmodel.NetGridViewModel
 
@@ -60,7 +64,8 @@ private enum class NetGridTab(val label: String, val icon: ImageVector) {
     Overview("Overview", Icons.Default.Home),
     Devices("Devices", Icons.Default.Devices),
     Analytics("Analytics", Icons.Default.BarChart),
-    Pairing("Pairing", Icons.Default.Link)
+    Tools("Tools", Icons.Default.Build),
+    Discovery("Discovery", Icons.Default.Radar)
 }
 
 class MainActivity : ComponentActivity() {
@@ -112,13 +117,37 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun NetGridApp(viewModel: NetGridViewModel) {
+    val context = LocalContext.current
     val state by viewModel.uiState.collectAsState()
     var currentTab by remember { mutableStateOf(NetGridTab.Overview) }
     var showProfileSettings by remember { mutableStateOf(false) }
+    var alertDismissed by remember { mutableStateOf(false) }
+    var ssidRefreshTick by remember { mutableIntStateOf(0) }
+
+    val prefs = remember { context.getSharedPreferences("netgrid_user_prefs", Context.MODE_PRIVATE) }
+    val liveWifiSsid = remember(state.wifiFactors.ssid, ssidRefreshTick) {
+        readLiveWifiSsid(context, state.wifiFactors.ssid)
+    }
+
+    // Smart Network Alerts evaluation
+    val smartAlertMessage = remember(state.ispInfo.isOnline, state.wifiFactors.rssiDbm, state.lastSpeedResult, alertDismissed) {
+        if (alertDismissed) return@remember null
+        val alertDrop = prefs.getBoolean("alert_network_drop", true)
+        val alertLatency = prefs.getBoolean("alert_high_latency", true)
+        when {
+            alertDrop && !state.ispInfo.isOnline -> "Network Drop: Internet connection appears offline."
+            alertDrop && state.wifiFactors.rssiDbm < -80 && state.wifiFactors.rssiDbm > -120 ->
+                "Weak Wi-Fi Signal (${state.wifiFactors.rssiDbm} dBm): Move closer to router."
+            alertLatency && (state.lastSpeedResult?.pingMs ?: 0.0) > 120.0 ->
+                "High Latency Alert: Ping reached ${state.lastSpeedResult?.pingMs} ms."
+            else -> null
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
+        ssidRefreshTick++
         viewModel.refreshLocalTelemetry(forceIsp = true)
     }
 
@@ -136,12 +165,25 @@ private fun NetGridApp(viewModel: NetGridViewModel) {
         Scaffold(
             containerColor = NgBackground,
             topBar = {
-                NetGridSharedHeader(
-                    state = state,
-                    onProfileClick = { showProfileSettings = true },
-                    onRefreshClick = { viewModel.refreshLocalTelemetry(forceIsp = true) },
-                    onSearchClick = { currentTab = NetGridTab.Devices }
-                )
+                Column {
+                    NetGridSharedHeader(
+                        state = state,
+                        liveWifiSsid = liveWifiSsid,
+                        onProfileClick = { showProfileSettings = true },
+                        onRefreshClick = {
+                            ssidRefreshTick++
+                            alertDismissed = false
+                            viewModel.refreshLocalTelemetry(forceIsp = true)
+                        },
+                        onSearchClick = { currentTab = NetGridTab.Devices }
+                    )
+                    if (smartAlertMessage != null) {
+                        SmartAlertBanner(
+                            message = smartAlertMessage,
+                            onDismiss = { alertDismissed = true }
+                        )
+                    }
+                }
             },
             bottomBar = {
                 NavigationBar(
@@ -153,7 +195,7 @@ private fun NetGridApp(viewModel: NetGridViewModel) {
                             selected = currentTab == tab,
                             onClick = { currentTab = tab },
                             icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label, maxLines = 1, fontSize = 11.sp) },
+                            label = { Text(tab.label, maxLines = 1, fontSize = 10.sp) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = NgQualityExcellent,
                                 selectedTextColor = NgQualityExcellent,
@@ -170,6 +212,7 @@ private fun NetGridApp(viewModel: NetGridViewModel) {
                 when (currentTab) {
                     NetGridTab.Overview -> OverviewScreen(
                         state = state,
+                        liveWifiSsid = liveWifiSsid,
                         onStartSpeedTest = { viewModel.startSpeedTest() }
                     )
                     NetGridTab.Devices -> DevicesScreen(
@@ -178,16 +221,14 @@ private fun NetGridApp(viewModel: NetGridViewModel) {
                         onBlock = { mac -> viewModel.blockDevice(mac) },
                         onUnblock = { mac -> viewModel.unblockDevice(mac) }
                     )
-                    NetGridTab.Analytics -> AnalyticsScreen(state = state)
-                    NetGridTab.Pairing -> PairingScreen(
+                    NetGridTab.Analytics -> AnalyticsScreen(
                         state = state,
-                        onEndpointChange = { viewModel.updateEndpoint(it) },
-                        onCodeChange = { viewModel.updatePairingCode(it) },
-                        onPairConnect = { viewModel.completePairing() },
-                        onStartPairing = { viewModel.startPairing() },
-                        onSyncStatus = { viewModel.syncAgentStatus() },
-                        onScanDevices = { viewModel.refreshDevices() },
-                        onUnpair = { viewModel.unpair() }
+                        liveWifiSsid = liveWifiSsid
+                    )
+                    NetGridTab.Tools -> ToolsScreen(state = state)
+                    NetGridTab.Discovery -> PairingScreen(
+                        state = state,
+                        onScanDevices = { viewModel.refreshDevices() }
                     )
                 }
             }
@@ -196,10 +237,44 @@ private fun NetGridApp(viewModel: NetGridViewModel) {
         if (showProfileSettings) {
             UserProfileSettingsScreen(
                 state = state,
+                liveWifiSsid = liveWifiSsid,
                 onClose = { showProfileSettings = false },
-                onRefreshTelemetry = { viewModel.refreshLocalTelemetry(forceIsp = true) },
-                onUnpair = { viewModel.unpair() }
+                onRefreshTelemetry = {
+                    ssidRefreshTick++
+                    viewModel.refreshLocalTelemetry(forceIsp = true)
+                }
             )
+        }
+    }
+}
+
+@Composable
+private fun SmartAlertBanner(message: String, onDismiss: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(NgQualityFair.copy(alpha = 0.16f))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Default.Warning,
+            contentDescription = "Alert",
+            tint = NgQualityFair,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = message,
+            fontSize = 12.sp,
+            color = NgTextPrimary,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+            Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = NgTextSecondary, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -207,13 +282,14 @@ private fun NetGridApp(viewModel: NetGridViewModel) {
 @Composable
 private fun NetGridSharedHeader(
     state: NetGridUiState,
+    liveWifiSsid: String,
     onProfileClick: () -> Unit,
     onRefreshClick: () -> Unit,
     onSearchClick: () -> Unit
 ) {
     val isWifi = state.wifiFactors.localIp.contains(".") &&
-        state.wifiFactors.ssid != "Not Connected"
-    val networkLabel = if (isWifi) state.wifiFactors.ssid else state.cellularFactors.carrierName
+        liveWifiSsid != "Not Connected"
+    val networkLabel = if (isWifi) liveWifiSsid else state.cellularFactors.carrierName
 
     Column(
         modifier = Modifier
@@ -233,7 +309,7 @@ private fun NetGridSharedHeader(
                     .size(34.dp)
                     .clip(CircleShape)
                     .background(NgElevated)
-                    .border(1.5.dp, NgQualityPoor.copy(alpha = 0.85f), CircleShape)
+                    .border(1.5.dp, NgQualityPoor.copy(alpha = 0.9f), CircleShape)
                     .clickable { onProfileClick() },
                 contentAlignment = Alignment.Center
             ) {
@@ -289,18 +365,20 @@ private fun NetGridSharedHeader(
 @Composable
 private fun UserProfileSettingsScreen(
     state: NetGridUiState,
+    liveWifiSsid: String,
     onClose: () -> Unit,
-    onRefreshTelemetry: () -> Unit,
-    onUnpair: () -> Unit
+    onRefreshTelemetry: () -> Unit
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("netgrid_user_prefs", Context.MODE_PRIVATE) }
 
-    var userName by remember { mutableStateOf(prefs.getString("user_name", "NetGrid Admin") ?: "NetGrid Admin") }
+    var userName by remember { mutableStateOf(prefs.getString("user_name", "Shululu TechHub") ?: "Shululu TechHub") }
     var userEmail by remember { mutableStateOf(prefs.getString("user_email", "shululutechhub@gmail.com") ?: "") }
     var deviceLabel by remember { mutableStateOf(prefs.getString("device_label", Build.MODEL ?: "Android Phone") ?: "Android Phone") }
+    var alertHighLatency by remember { mutableStateOf(prefs.getBoolean("alert_high_latency", true)) }
+    var alertNetworkDrop by remember { mutableStateOf(prefs.getBoolean("alert_network_drop", true)) }
+    var alertNewDevice by remember { mutableStateOf(prefs.getBoolean("alert_new_device", true)) }
     var autoScan by remember { mutableStateOf(prefs.getBoolean("auto_scan", true)) }
-    var newDeviceAlert by remember { mutableStateOf(prefs.getBoolean("new_device_alert", true)) }
     var savedNotice by remember { mutableStateOf(false) }
 
     fun openSettings(action: String) {
@@ -335,7 +413,7 @@ private fun UserProfileSettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Profile & Settings",
+                    text = "Profile & Smart Alerts",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = NgTextPrimary
@@ -370,38 +448,21 @@ private fun UserProfileSettingsScreen(
                                         .size(52.dp)
                                         .clip(CircleShape)
                                         .background(NgElevated)
-                                        .border(2.dp, NgQualityPoor.copy(alpha = 0.85f), CircleShape),
+                                        .border(2.dp, NgQualityPoor.copy(alpha = 0.9f), CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Person,
-                                        contentDescription = null,
-                                        tint = NgTextPrimary,
-                                        modifier = Modifier.size(28.dp)
-                                    )
+                                    Icon(Icons.Default.Person, contentDescription = null, tint = NgTextPrimary, modifier = Modifier.size(28.dp))
                                 }
                                 Spacer(Modifier.width(12.dp))
                                 Column {
-                                    Text(
-                                        text = userName.ifBlank { "NetGrid User" },
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = NgTextPrimary
-                                    )
-                                    Text(
-                                        text = userEmail.ifBlank { "Tap below to add email" },
-                                        fontSize = 12.sp,
-                                        color = NgTextSecondary
-                                    )
+                                    Text(userName.ifBlank { "NetGrid User" }, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
+                                    Text(userEmail.ifBlank { "Tap below to add email" }, fontSize = 12.sp, color = NgTextSecondary)
                                 }
                             }
 
                             OutlinedTextField(
                                 value = userName,
-                                onValueChange = {
-                                    userName = it
-                                    savedNotice = false
-                                },
+                                onValueChange = { userName = it; savedNotice = false },
                                 label = { Text("Full Name", fontSize = 12.sp) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
@@ -410,10 +471,7 @@ private fun UserProfileSettingsScreen(
 
                             OutlinedTextField(
                                 value = userEmail,
-                                onValueChange = {
-                                    userEmail = it
-                                    savedNotice = false
-                                },
+                                onValueChange = { userEmail = it; savedNotice = false },
                                 label = { Text("Email", fontSize = 12.sp) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
@@ -422,10 +480,7 @@ private fun UserProfileSettingsScreen(
 
                             OutlinedTextField(
                                 value = deviceLabel,
-                                onValueChange = {
-                                    deviceLabel = it
-                                    savedNotice = false
-                                },
+                                onValueChange = { deviceLabel = it; savedNotice = false },
                                 label = { Text("Device Name", fontSize = 12.sp) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
@@ -441,22 +496,15 @@ private fun UserProfileSettingsScreen(
                                         .apply()
                                     savedNotice = true
                                 },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp),
+                                modifier = Modifier.fillMaxWidth().height(44.dp),
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = NgQualityExcellent)
                             ) {
-                                Text("Save User Details", fontWeight = FontWeight.Bold, color = Color.White)
+                                Text("Save Details", fontWeight = FontWeight.Bold, color = Color.White)
                             }
 
                             if (savedNotice) {
-                                Text(
-                                    text = "User details saved.",
-                                    fontSize = 12.sp,
-                                    color = NgQualityGood,
-                                    fontWeight = FontWeight.Medium
-                                )
+                                Text("User details saved.", fontSize = 12.sp, color = NgQualityGood, fontWeight = FontWeight.Medium)
                             }
                         }
                     }
@@ -473,7 +521,40 @@ private fun UserProfileSettingsScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("App Settings", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
+                            Text("Smart Network Alerts", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
+
+                            SettingsToggleRow(
+                                title = "High Latency Alert",
+                                subtitle = "Warn when Ping exceeds 120 ms",
+                                checked = alertHighLatency,
+                                onCheckedChange = {
+                                    alertHighLatency = it
+                                    prefs.edit().putBoolean("alert_high_latency", it).apply()
+                                }
+                            )
+                            HorizontalDivider(color = NgBorder.copy(alpha = 0.5f))
+
+                            SettingsToggleRow(
+                                title = "Network Drop & Weak Signal",
+                                subtitle = "Alert on internet drop or signal below -80 dBm",
+                                checked = alertNetworkDrop,
+                                onCheckedChange = {
+                                    alertNetworkDrop = it
+                                    prefs.edit().putBoolean("alert_network_drop", it).apply()
+                                }
+                            )
+                            HorizontalDivider(color = NgBorder.copy(alpha = 0.5f))
+
+                            SettingsToggleRow(
+                                title = "New Device Alert",
+                                subtitle = "Highlight newly connected LAN devices",
+                                checked = alertNewDevice,
+                                onCheckedChange = {
+                                    alertNewDevice = it
+                                    prefs.edit().putBoolean("alert_new_device", it).apply()
+                                }
+                            )
+                            HorizontalDivider(color = NgBorder.copy(alpha = 0.5f))
 
                             SettingsToggleRow(
                                 title = "Auto-Scan Network",
@@ -482,18 +563,6 @@ private fun UserProfileSettingsScreen(
                                 onCheckedChange = {
                                     autoScan = it
                                     prefs.edit().putBoolean("auto_scan", it).apply()
-                                }
-                            )
-
-                            HorizontalDivider(color = NgBorder.copy(alpha = 0.5f))
-
-                            SettingsToggleRow(
-                                title = "New Device Alerts",
-                                subtitle = "Highlight newly detected devices on LAN",
-                                checked = newDeviceAlert,
-                                onCheckedChange = {
-                                    newDeviceAlert = it
-                                    prefs.edit().putBoolean("new_device_alert", it).apply()
                                 }
                             )
                         }
@@ -509,75 +578,33 @@ private fun UserProfileSettingsScreen(
                     ) {
                         Column(modifier = Modifier.padding(vertical = 6.dp)) {
                             Text(
-                                text = "Network & System",
+                                text = "Network Shortcuts",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = NgTextPrimary,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                             )
-
-                            SettingsActionRow(
-                                icon = Icons.Default.Wifi,
-                                title = "Wi-Fi Settings",
-                                subtitle = state.wifiFactors.ssid,
-                                onClick = { openSettings(Settings.ACTION_WIFI_SETTINGS) }
-                            )
+                            SettingsActionRow(Icons.Default.Wifi, "Wi-Fi Settings", liveWifiSsid) {
+                                openSettings(Settings.ACTION_WIFI_SETTINGS)
+                            }
                             HorizontalDivider(color = NgBorder.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                            SettingsActionRow(
-                                icon = Icons.Default.Bluetooth,
-                                title = "Bluetooth Settings",
-                                subtitle = "Manage paired Bluetooth devices",
-                                onClick = { openSettings(Settings.ACTION_BLUETOOTH_SETTINGS) }
-                            )
+                            SettingsActionRow(Icons.Default.Bluetooth, "Bluetooth Settings", "Manage paired devices") {
+                                openSettings(Settings.ACTION_BLUETOOTH_SETTINGS)
+                            }
                             HorizontalDivider(color = NgBorder.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                            SettingsActionRow(
-                                icon = Icons.Default.Router,
-                                title = "Open Router Admin",
-                                subtitle = state.wifiFactors.gatewayIp,
-                                onClick = { openRouterPage() }
-                            )
+                            SettingsActionRow(Icons.Default.Router, "Router Admin", state.wifiFactors.gatewayIp) {
+                                openRouterPage()
+                            }
                             HorizontalDivider(color = NgBorder.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = 16.dp))
-
                             SettingsActionRow(
-                                icon = Icons.Default.Refresh,
-                                title = "Refresh Network Telemetry",
-                                subtitle = "${state.ispInfo.displayName} • ${state.ispInfo.publicIp}",
-                                onClick = {
-                                    onRefreshTelemetry()
-                                    onClose()
-                                }
-                            )
+                                Icons.Default.Refresh,
+                                "Refresh Telemetry",
+                                "${state.ispInfo.displayName} • ${state.ispInfo.publicIp}"
+                            ) {
+                                onRefreshTelemetry()
+                                onClose()
+                            }
                         }
-                    }
-                }
-
-                if (state.isPaired) {
-                    item {
-                        OutlinedButton(
-                            onClick = { onUnpair() },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, NgQualityPoor),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = NgQualityPoor)
-                        ) {
-                            Text("Unpair NetGrid Agent", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-
-                item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text("NetGrid v1.0", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = NgTextSecondary)
-                        Text("Shululu TechHub", fontSize = 11.sp, color = NgTextMuted)
                     }
                 }
             }
@@ -605,10 +632,7 @@ private fun SettingsToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = NgQualityExcellent
-            )
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = NgQualityExcellent)
         )
     }
 }
