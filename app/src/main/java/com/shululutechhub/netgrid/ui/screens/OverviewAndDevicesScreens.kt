@@ -1,7 +1,9 @@
 package com.shululutechhub.netgrid.ui.screens
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +32,60 @@ import com.shululutechhub.netgrid.models.LanDevice
 import com.shululutechhub.netgrid.models.NetworkQualityTier
 import com.shululutechhub.netgrid.ui.theme.*
 import com.shululutechhub.netgrid.viewmodel.NetGridUiState
+
+private val ipOnlyRegex = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+
+internal fun resolveFriendlyDeviceName(device: LanDevice, localDeviceLabel: String): String {
+    val raw = device.name.trim()
+    val isMe = device.mac == "LOCAL-PHONE" || raw.equals("This Phone", ignoreCase = true)
+    if (isMe) {
+        return localDeviceLabel.ifBlank { Build.MODEL ?: "This Phone" }
+    }
+
+    val isGenericOrIp = raw.isBlank() ||
+        raw == device.ip ||
+        ipOnlyRegex.matches(raw) ||
+        raw.startsWith("Device ", ignoreCase = true) ||
+        raw.startsWith("Unknown", ignoreCase = true) ||
+        raw.startsWith("Host ", ignoreCase = true)
+
+    if (!isGenericOrIp) {
+        return raw
+    }
+
+    val isGateway = device.type.equals("Router", ignoreCase = true) || device.ip.endsWith(".1")
+    if (isGateway) return "Wi-Fi Router"
+
+    val prefix = device.mac.uppercase().replace("-", ":").take(8)
+    val vendor = when {
+        prefix.startsWith("00:1C:B3") || prefix.startsWith("3C:15:C2") ||
+            prefix.startsWith("A4:83:E7") || prefix.startsWith("F0:18:98") ||
+            prefix.startsWith("DC:A9:04") || prefix.startsWith("28:CF:E9") -> "Apple iPhone"
+        prefix.startsWith("00:1A:8A") || prefix.startsWith("50:01:BB") ||
+            prefix.startsWith("8C:77:12") || prefix.startsWith("CC:07:AB") ||
+            prefix.startsWith("F4:09:D8") -> "Samsung Galaxy"
+        prefix.startsWith("28:6C:07") || prefix.startsWith("64:CC:2E") ||
+            prefix.startsWith("F8:A4:5F") -> "Xiaomi Phone"
+        prefix.startsWith("00:E0:FC") || prefix.startsWith("48:46:FB") ||
+            prefix.startsWith("88:CE:FA") -> "Huawei Device"
+        prefix.startsWith("50:C7:BF") || prefix.startsWith("C0:25:E9") ||
+            prefix.startsWith("98:DA:C4") -> "TP-Link Device"
+        prefix.startsWith("3C:5A:B4") || prefix.startsWith("F4:F5:D8") -> "Google Pixel"
+        prefix.startsWith("B8:27:EB") || prefix.startsWith("DC:A6:32") -> "Raspberry Pi"
+        else -> null
+    }
+
+    if (vendor != null) return vendor
+
+    val hostNum = device.ip.substringAfterLast(".", "0")
+    return when (device.type.lowercase()) {
+        "mobile", "phone" -> "Smartphone #$hostNum"
+        "laptop" -> "Laptop #$hostNum"
+        "desktop", "pc" -> "Desktop PC #$hostNum"
+        "router" -> "Wi-Fi Router"
+        else -> "Network Device #$hostNum"
+    }
+}
 
 @Composable
 fun OverviewScreen(
@@ -130,7 +186,14 @@ fun OverviewScreen(
                                 Icon(Icons.Default.Smartphone, contentDescription = "Phone", tint = NgTextPrimary)
                             }
                             Spacer(Modifier.height(6.dp))
-                            Text("This Phone", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
+                            Text(
+                                text = Build.MODEL ?: "This Phone",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = NgTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Text(
                                 text = if (isWifiConnected) state.wifiFactors.localIp else state.cellularFactors.networkType,
                                 fontSize = 10.sp,
@@ -333,11 +396,19 @@ fun DevicesScreen(
     onUnblock: (String) -> Unit
 ) {
     val context = LocalContext.current
-    var search by remember { mutableStateOf("") }
+    val prefs = remember { context.getSharedPreferences("netgrid_user_prefs", Context.MODE_PRIVATE) }
+    val localDeviceLabel = remember {
+        prefs.getString("device_label", Build.MODEL ?: "This Phone") ?: (Build.MODEL ?: "This Phone")
+    }
 
-    val filtered = remember(state.devices, search) {
+    var search by remember { mutableStateOf("") }
+    var pausedKeys by remember { mutableStateOf(setOf<String>()) }
+
+    val filtered = remember(state.devices, search, localDeviceLabel) {
         state.devices.filter { d ->
+            val friendly = resolveFriendlyDeviceName(d, localDeviceLabel)
             search.isBlank() ||
+                friendly.contains(search, ignoreCase = true) ||
                 d.name.contains(search, ignoreCase = true) ||
                 d.ip.contains(search, ignoreCase = true) ||
                 d.mac.contains(search, ignoreCase = true)
@@ -395,7 +466,7 @@ fun DevicesScreen(
         OutlinedTextField(
             value = search,
             onValueChange = { search = it },
-            placeholder = { Text("Search name, IP, MAC...", color = NgTextMuted, fontSize = 13.sp) },
+            placeholder = { Text("Search device name, IP, MAC...", color = NgTextMuted, fontSize = 13.sp) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = NgTextMuted, modifier = Modifier.size(18.dp)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
@@ -421,15 +492,27 @@ fun DevicesScreen(
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(filtered, key = { "${it.mac}_${it.ip}" }) { device ->
+                    val key = "${device.mac}_${device.ip}"
+                    val isPaused = key in pausedKeys
+                    val displayName = resolveFriendlyDeviceName(device, localDeviceLabel)
+
                     DeviceCard(
+                        displayName = displayName,
                         device = device,
-                        isPaired = state.isPaired,
+                        isPaused = isPaused,
+                        onPauseToggle = {
+                            if (isPaused) {
+                                pausedKeys = pausedKeys - key
+                                if (state.isPaired) onUnblock(device.mac)
+                            } else {
+                                pausedKeys = pausedKeys + key
+                                if (state.isPaired) onBlock(device.mac) else openRouterAdmin()
+                            }
+                        },
                         onBlock = {
                             if (state.isPaired) onBlock(device.mac) else openRouterAdmin()
                         },
-                        onUnblock = {
-                            if (state.isPaired) onUnblock(device.mac) else openRouterAdmin()
-                        }
+                        onAdmin = openRouterAdmin
                     )
                 }
             }
@@ -439,14 +522,17 @@ fun DevicesScreen(
 
 @Composable
 private fun DeviceCard(
+    displayName: String,
     device: LanDevice,
-    isPaired: Boolean,
+    isPaused: Boolean,
+    onPauseToggle: () -> Unit,
     onBlock: () -> Unit,
-    onUnblock: () -> Unit
+    onAdmin: () -> Unit
 ) {
-    val statusColor = when (device.status.lowercase()) {
+    val effectiveStatus = if (isPaused) "Paused" else device.status
+    val statusColor = when (effectiveStatus.lowercase()) {
         "online" -> NgQualityGood
-        "limited" -> NgQualityFair
+        "paused", "limited" -> NgQualityFair
         "blocked" -> NgQualityPoor
         else -> NgTextMuted
     }
@@ -463,7 +549,7 @@ private fun DeviceCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = device.name,
+                    text = displayName,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
                     color = NgTextPrimary,
@@ -478,40 +564,51 @@ private fun DeviceCard(
                         .background(statusColor.copy(alpha = 0.16f))
                         .padding(horizontal = 10.dp, vertical = 3.dp)
                 ) {
-                    Text(device.status, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = statusColor)
+                    Text(effectiveStatus, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = statusColor)
                 }
             }
 
-            Text("IP: ${device.ip}", fontSize = 12.sp, color = NgTextSecondary)
+            Text("IP: ${device.ip}  •  MAC: ${device.mac}", fontSize = 12.sp, color = NgTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("First connected: ${device.firstSeenUtc}", fontSize = 11.sp, color = NgTextMuted)
 
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(4.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(
-                    onClick = onBlock,
-                    modifier = Modifier.height(32.dp),
+                    onClick = onPauseToggle,
+                    modifier = Modifier.weight(1f).height(34.dp),
                     shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, NgQualityPoor.copy(alpha = 0.7f)),
+                    border = BorderStroke(1.dp, NgQualityFair.copy(alpha = 0.75f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NgQualityFair),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text(if (isPaused) "Resume" else "Pause", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+
+                OutlinedButton(
+                    onClick = onBlock,
+                    modifier = Modifier.weight(1f).height(34.dp),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, NgQualityPoor.copy(alpha = 0.75f)),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = NgQualityPoor),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                 ) {
                     Text("Block", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Spacer(Modifier.width(8.dp))
+
                 OutlinedButton(
-                    onClick = onUnblock,
-                    modifier = Modifier.height(32.dp),
+                    onClick = onAdmin,
+                    modifier = Modifier.weight(1f).height(34.dp),
                     shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, NgQualityExcellent.copy(alpha = 0.7f)),
+                    border = BorderStroke(1.dp, NgQualityExcellent.copy(alpha = 0.75f)),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = NgQualityExcellent),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                 ) {
-                    Text(if (isPaired) "Unblock" else "Router", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Admin", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
