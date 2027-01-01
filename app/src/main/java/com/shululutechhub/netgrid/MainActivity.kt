@@ -129,7 +129,6 @@ private fun NetGridApp(viewModel: NetGridViewModel) {
         readLiveWifiSsid(context, state.wifiFactors.ssid)
     }
 
-    // Smart Network Alerts evaluation
     val smartAlertMessage = remember(state.ispInfo.isOnline, state.wifiFactors.rssiDbm, state.lastSpeedResult, alertDismissed) {
         if (alertDismissed) return@remember null
         val alertDrop = prefs.getBoolean("alert_network_drop", true)
@@ -152,13 +151,16 @@ private fun NetGridApp(viewModel: NetGridViewModel) {
     }
 
     LaunchedEffect(Unit) {
-        permissionLauncher.launch(
-            arrayOf(
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION,
-                Manifest.permission.READ_PHONE_STATE
-            )
+        val perms = mutableListOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.READ_PHONE_STATE
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            perms.add(Manifest.permission.BLUETOOTH_SCAN)
+            perms.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        permissionLauncher.launch(perms.toTypedArray())
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -257,12 +259,7 @@ private fun SmartAlertBanner(message: String, onDismiss: () -> Unit) {
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = Icons.Default.Warning,
-            contentDescription = "Alert",
-            tint = NgQualityFair,
-            modifier = Modifier.size(16.dp)
-        )
+        Icon(Icons.Default.Warning, contentDescription = "Alert", tint = NgQualityFair, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(8.dp))
         Text(
             text = message,
@@ -287,8 +284,7 @@ private fun NetGridSharedHeader(
     onRefreshClick: () -> Unit,
     onSearchClick: () -> Unit
 ) {
-    val isWifi = state.wifiFactors.localIp.contains(".") &&
-        liveWifiSsid != "Not Connected"
+    val isWifi = state.wifiFactors.localIp.contains(".") && liveWifiSsid != "Not Connected"
     val networkLabel = if (isWifi) liveWifiSsid else state.cellularFactors.carrierName
 
     Column(
@@ -304,12 +300,13 @@ private fun NetGridSharedHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            // Avatar safi bila duara jekundu
             Box(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
                     .background(NgElevated)
-                    .border(1.5.dp, NgQualityPoor.copy(alpha = 0.9f), CircleShape)
+                    .border(1.dp, NgBorder, CircleShape)
                     .clickable { onProfileClick() },
                 contentAlignment = Alignment.Center
             ) {
@@ -346,16 +343,8 @@ private fun NetGridSharedHeader(
                 )
             }
 
-            IconButton(
-                onClick = onSearchClick,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = "Search",
-                    tint = NgTextSecondary,
-                    modifier = Modifier.size(22.dp)
-                )
+            IconButton(onClick = onSearchClick, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Default.Search, contentDescription = "Search", tint = NgTextSecondary, modifier = Modifier.size(22.dp))
             }
         }
         HorizontalDivider(color = NgBorder.copy(alpha = 0.6f), thickness = 1.dp)
@@ -412,12 +401,7 @@ private fun UserProfileSettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "Profile & Smart Alerts",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = NgTextPrimary
-                )
+                Text("Profile & Smart Alerts", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
                 IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = NgTextSecondary)
                 }
@@ -425,9 +409,7 @@ private fun UserProfileSettingsScreen(
             HorizontalDivider(color = NgBorder.copy(alpha = 0.6f), thickness = 1.dp)
 
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp),
+                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 contentPadding = PaddingValues(vertical = 14.dp)
             ) {
@@ -438,17 +420,14 @@ private fun UserProfileSettingsScreen(
                         border = BorderStroke(1.dp, NgBorder),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier
                                         .size(52.dp)
                                         .clip(CircleShape)
                                         .background(NgElevated)
-                                        .border(2.dp, NgQualityPoor.copy(alpha = 0.9f), CircleShape),
+                                        .border(1.5.dp, NgBorder, CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(Icons.Default.Person, contentDescription = null, tint = NgTextPrimary, modifier = Modifier.size(28.dp))
@@ -468,7 +447,6 @@ private fun UserProfileSettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(10.dp)
                             )
-
                             OutlinedTextField(
                                 value = userEmail,
                                 onValueChange = { userEmail = it; savedNotice = false },
@@ -477,7 +455,6 @@ private fun UserProfileSettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(10.dp)
                             )
-
                             OutlinedTextField(
                                 value = deviceLabel,
                                 onValueChange = { deviceLabel = it; savedNotice = false },
@@ -517,54 +494,23 @@ private fun UserProfileSettingsScreen(
                         border = BorderStroke(1.dp, NgBorder),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Smart Network Alerts", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
-
-                            SettingsToggleRow(
-                                title = "High Latency Alert",
-                                subtitle = "Warn when Ping exceeds 120 ms",
-                                checked = alertHighLatency,
-                                onCheckedChange = {
-                                    alertHighLatency = it
-                                    prefs.edit().putBoolean("alert_high_latency", it).apply()
-                                }
-                            )
+                            SettingsToggleRow("High Latency Alert", "Warn when Ping exceeds 120 ms", alertHighLatency) {
+                                alertHighLatency = it; prefs.edit().putBoolean("alert_high_latency", it).apply()
+                            }
                             HorizontalDivider(color = NgBorder.copy(alpha = 0.5f))
-
-                            SettingsToggleRow(
-                                title = "Network Drop & Weak Signal",
-                                subtitle = "Alert on internet drop or signal below -80 dBm",
-                                checked = alertNetworkDrop,
-                                onCheckedChange = {
-                                    alertNetworkDrop = it
-                                    prefs.edit().putBoolean("alert_network_drop", it).apply()
-                                }
-                            )
+                            SettingsToggleRow("Network Drop & Weak Signal", "Alert on internet drop or signal below -80 dBm", alertNetworkDrop) {
+                                alertNetworkDrop = it; prefs.edit().putBoolean("alert_network_drop", it).apply()
+                            }
                             HorizontalDivider(color = NgBorder.copy(alpha = 0.5f))
-
-                            SettingsToggleRow(
-                                title = "New Device Alert",
-                                subtitle = "Highlight newly connected LAN devices",
-                                checked = alertNewDevice,
-                                onCheckedChange = {
-                                    alertNewDevice = it
-                                    prefs.edit().putBoolean("alert_new_device", it).apply()
-                                }
-                            )
+                            SettingsToggleRow("New Device Alert", "Highlight newly connected LAN devices", alertNewDevice) {
+                                alertNewDevice = it; prefs.edit().putBoolean("alert_new_device", it).apply()
+                            }
                             HorizontalDivider(color = NgBorder.copy(alpha = 0.5f))
-
-                            SettingsToggleRow(
-                                title = "Auto-Scan Network",
-                                subtitle = "Scan Wi-Fi devices automatically on open",
-                                checked = autoScan,
-                                onCheckedChange = {
-                                    autoScan = it
-                                    prefs.edit().putBoolean("auto_scan", it).apply()
-                                }
-                            )
+                            SettingsToggleRow("Auto-Scan Network", "Scan Wi-Fi devices automatically on open", autoScan) {
+                                autoScan = it; prefs.edit().putBoolean("auto_scan", it).apply()
+                            }
                         }
                     }
                 }
@@ -577,32 +523,15 @@ private fun UserProfileSettingsScreen(
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                            Text(
-                                text = "Network Shortcuts",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = NgTextPrimary,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                            )
-                            SettingsActionRow(Icons.Default.Wifi, "Wi-Fi Settings", liveWifiSsid) {
-                                openSettings(Settings.ACTION_WIFI_SETTINGS)
-                            }
+                            Text("Network Shortcuts", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                            SettingsActionRow(Icons.Default.Wifi, "Wi-Fi Settings", liveWifiSsid) { openSettings(Settings.ACTION_WIFI_SETTINGS) }
                             HorizontalDivider(color = NgBorder.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = 16.dp))
-                            SettingsActionRow(Icons.Default.Bluetooth, "Bluetooth Settings", "Manage paired devices") {
-                                openSettings(Settings.ACTION_BLUETOOTH_SETTINGS)
-                            }
+                            SettingsActionRow(Icons.Default.Bluetooth, "Bluetooth Settings", "Manage paired devices") { openSettings(Settings.ACTION_BLUETOOTH_SETTINGS) }
                             HorizontalDivider(color = NgBorder.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = 16.dp))
-                            SettingsActionRow(Icons.Default.Router, "Router Admin", state.wifiFactors.gatewayIp) {
-                                openRouterPage()
-                            }
+                            SettingsActionRow(Icons.Default.Router, "Router Admin", state.wifiFactors.gatewayIp) { openRouterPage() }
                             HorizontalDivider(color = NgBorder.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = 16.dp))
-                            SettingsActionRow(
-                                Icons.Default.Refresh,
-                                "Refresh Telemetry",
-                                "${state.ispInfo.displayName} • ${state.ispInfo.publicIp}"
-                            ) {
-                                onRefreshTelemetry()
-                                onClose()
+                            SettingsActionRow(Icons.Default.Refresh, "Refresh Telemetry", "${state.ispInfo.displayName} • ${state.ispInfo.publicIp}") {
+                                onRefreshTelemetry(); onClose()
                             }
                         }
                     }
@@ -613,42 +542,21 @@ private fun UserProfileSettingsScreen(
 }
 
 @Composable
-private fun SettingsToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
+private fun SettingsToggleRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Column(modifier = Modifier.weight(1f)) {
             Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = NgTextPrimary)
             Text(subtitle, fontSize = 11.sp, color = NgTextMuted)
         }
         Spacer(Modifier.width(12.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = NgQualityExcellent)
-        )
+        Switch(checked = checked, onCheckedChange = onCheckedChange, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = NgQualityExcellent))
     }
 }
 
 @Composable
-private fun SettingsActionRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit
-) {
+private fun SettingsActionRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, contentDescription = null, tint = NgQualityExcellent, modifier = Modifier.size(20.dp))
