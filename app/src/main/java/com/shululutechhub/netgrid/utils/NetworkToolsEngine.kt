@@ -9,6 +9,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
+import androidx.compose.ui.graphics.Color
 import com.shululutechhub.netgrid.models.LanDevice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -33,6 +34,90 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val ipOnlyRegex = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+
+// ==================== SESSION CACHE (VIFAA VISIPOTEE UKIBADILISHA TAB) ====================
+
+object NetGridSessionCache {
+    var lanDevices: List<LanDevice> = emptyList()
+    var hasScannedOnce: Boolean = false
+    var nearbyWifis: List<NearbyWifiNetwork> = emptyList()
+}
+
+// ==================== CUSTOM DEVICE NICKNAMES ====================
+
+fun saveCustomDeviceName(context: Context, ip: String, customName: String) {
+    val prefs = context.getSharedPreferences("netgrid_custom_names", Context.MODE_PRIVATE)
+    if (customName.isBlank()) {
+        prefs.edit().remove(ip).apply()
+    } else {
+        prefs.edit().putString(ip, customName.trim()).apply()
+    }
+}
+
+fun getCustomDeviceName(context: Context, ip: String): String? {
+    val prefs = context.getSharedPreferences("netgrid_custom_names", Context.MODE_PRIVATE)
+    return prefs.getString(ip, null)?.takeIf { it.isNotBlank() }
+}
+
+// ==================== TANZANIA ISP BRAND DETECTOR ====================
+
+data class IspBrandInfo(
+    val shortLogo: String,
+    val displayTitle: String,
+    val bgColor: Color,
+    val accentColor: Color
+)
+
+fun detectTanzanianIsp(ispCode: String, displayName: String, carrierName: String): IspBrandInfo {
+    val combined = "$ispCode $displayName $carrierName".lowercase()
+    return when {
+        combined.contains("vodacom") || combined.contains("voda") -> IspBrandInfo(
+            shortLogo = "VODA",
+            displayTitle = "Vodacom",
+            bgColor = Color(0xFFE60000),
+            accentColor = Color.White
+        )
+        combined.contains("yas") || combined.contains("tigo") || combined.contains("mic tanzania") || combined.contains("honora") -> IspBrandInfo(
+            shortLogo = "Yas",
+            displayTitle = "Yas (Tigo)",
+            bgColor = Color(0xFFFFD100),
+            accentColor = Color(0xFF0033A0)
+        )
+        combined.contains("airtel") -> IspBrandInfo(
+            shortLogo = "airtel",
+            displayTitle = "Airtel",
+            bgColor = Color(0xFFED1C24),
+            accentColor = Color.White
+        )
+        combined.contains("halotel") || combined.contains("viettel") -> IspBrandInfo(
+            shortLogo = "HALO",
+            displayTitle = "Halotel",
+            bgColor = Color(0xFFFF6B00),
+            accentColor = Color.White
+        )
+        combined.contains("ttcl") || combined.contains("tanzania telecommunications") -> IspBrandInfo(
+            shortLogo = "TTCL",
+            displayTitle = "TTCL",
+            bgColor = Color(0xFF005BAC),
+            accentColor = Color(0xFFFFD100)
+        )
+        combined.contains("zantel") -> IspBrandInfo(
+            shortLogo = "ZAN",
+            displayTitle = "Zantel",
+            bgColor = Color(0xFF16A34A),
+            accentColor = Color.White
+        )
+        else -> {
+            val clean = displayName.ifBlank { carrierName.ifBlank { "ISP" } }
+            IspBrandInfo(
+                shortLogo = clean.take(4).uppercase(),
+                displayTitle = clean,
+                bgColor = Color(0xFF2563EB),
+                accentColor = Color.White
+            )
+        }
+    }
+}
 
 // ==================== WIFI SSID & NEARBY WIFI ====================
 
@@ -90,7 +175,7 @@ fun scanNearbyWifiNetworks(context: Context): List<NearbyWifiNetwork> {
         } catch (_: Exception) {
         }
         val results = wm.scanResults ?: emptyList()
-        results
+        val mapped = results
             .filter { !it.SSID.isNullOrBlank() }
             .groupBy { it.SSID }
             .map { (ssid, list) ->
@@ -100,8 +185,10 @@ fun scanNearbyWifiNetworks(context: Context): List<NearbyWifiNetwork> {
                 NearbyWifiNetwork(ssid, best.BSSID ?: "", best.level, band, secured)
             }
             .sortedByDescending { it.rssiDbm }
+        NetGridSessionCache.nearbyWifis = mapped
+        mapped
     } catch (_: Exception) {
-        emptyList()
+        NetGridSessionCache.nearbyWifis
     }
 }
 
@@ -212,7 +299,7 @@ fun recordAndFormatJoinedAgo(context: Context, deviceKey: String): String {
     }
 }
 
-// ==================== DEEP LAN SCANNER (ALL DEVICES + REAL NAMES) ====================
+// ==================== DEEP LAN SCANNER ====================
 
 @Suppress("DEPRECATION")
 suspend fun deepScanLanDevices(
@@ -223,7 +310,7 @@ suspend fun deepScanLanDevices(
 ): List<LanDevice> = withContext(Dispatchers.IO) {
     val baseIp = localIp.takeIf { it.count { c -> c == '.' } == 3 }
         ?: gatewayIp.takeIf { it.count { c -> c == '.' } == 3 }
-        ?: return@withContext emptyList()
+        ?: return@withContext NetGridSessionCache.lanDevices
     val subnet = baseIp.substringBeforeLast(".")
 
     val found = mutableListOf<LanDevice>()
@@ -251,7 +338,8 @@ suspend fun deepScanLanDevices(
                     val probe = probeHostQuick(ip, isGw)
                     if (!probe.alive) return@async null
 
-                    val resolvedName = resolveHostRealName(ip, isGw, probe.openPorts)
+                    val savedCustom = getCustomDeviceName(context, ip)
+                    val resolvedName = savedCustom ?: resolveHostRealName(ip, isGw, probe.openPorts)
                     val devType = inferDeviceType(resolvedName, isGw, probe.openPorts)
                     LanDevice(
                         name = resolvedName,
@@ -267,7 +355,10 @@ suspend fun deepScanLanDevices(
     }
 
     found.addAll(scanned)
-    found.distinctBy { it.ip }.sortedBy { it.ip.substringAfterLast(".").toIntOrNull() ?: 999 }
+    val finalList = found.distinctBy { it.ip }.sortedBy { it.ip.substringAfterLast(".").toIntOrNull() ?: 999 }
+    NetGridSessionCache.lanDevices = finalList
+    NetGridSessionCache.hasScannedOnce = true
+    finalList
 }
 
 private data class QuickHostProbe(val alive: Boolean, val openPorts: List<Int>)
@@ -307,7 +398,10 @@ private fun probeHostQuick(ip: String, isGateway: Boolean): QuickHostProbe {
 }
 
 private fun resolveHostRealName(ip: String, isGateway: Boolean, openPorts: List<Int>): String {
-    if (isGateway) return "Wi-Fi Router"
+    if (isGateway) {
+        sniffHttpTitle(ip)?.let { if (it.isNotBlank()) return "Router ($it)" }
+        return "Wi-Fi Router"
+    }
 
     queryNetBiosName(ip)?.let { if (it.isNotBlank()) return it }
 
@@ -320,6 +414,10 @@ private fun resolveHostRealName(ip: String, isGateway: Boolean, openPorts: List<
     } catch (_: Exception) {
     }
 
+    if (80 in openPorts || 8080 in openPorts) {
+        sniffHttpTitle(ip)?.let { if (it.isNotBlank()) return it }
+    }
+
     val suffix = ip.substringAfterLast(".")
     return when {
         62078 in openPorts -> "Apple iPhone / iPad (#$suffix)"
@@ -327,7 +425,24 @@ private fun resolveHostRealName(ip: String, isGateway: Boolean, openPorts: List<
         9100 in openPorts -> "Network Printer (#$suffix)"
         5555 in openPorts -> "Android Device (#$suffix)"
         80 in openPorts || 443 in openPorts || 8080 in openPorts -> "Smart Device (#$suffix)"
-        else -> "Mobile / Wi-Fi Device (#$suffix)"
+        else -> "Wi-Fi Device (#$suffix)"
+    }
+}
+
+private fun sniffHttpTitle(ip: String): String? {
+    return try {
+        val conn = (URL("http://$ip").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 300
+            readTimeout = 300
+            instanceFollowRedirects = true
+        }
+        val html = conn.inputStream.bufferedReader().use { it.readText().take(2048) }
+        conn.disconnect()
+        val regex = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val title = regex.find(html)?.groupValues?.getOrNull(1)?.replace(Regex("\\s+"), " ")?.trim()
+        title?.takeIf { it.length in 2..28 && !it.equals("index", true) && !it.equals("login", true) }
+    } catch (_: Exception) {
+        null
     }
 }
 
@@ -439,7 +554,15 @@ suspend fun probeDeviceDetails(ip: String): DeviceDetailProbe = withContext(Disp
     DeviceDetailProbe(pingMs, alive, openServices, host)
 }
 
-fun resolveFriendlyDeviceName(device: LanDevice, localDeviceLabel: String): String {
+fun resolveFriendlyDeviceName(
+    device: LanDevice,
+    localDeviceLabel: String,
+    context: Context? = null
+): String {
+    if (context != null) {
+        getCustomDeviceName(context, device.ip)?.let { return it }
+    }
+
     val raw = device.name.trim()
     val isMe = device.mac == "LOCAL-PHONE" || raw.equals("This Phone", ignoreCase = true)
     if (isMe) {
@@ -458,34 +581,13 @@ fun resolveFriendlyDeviceName(device: LanDevice, localDeviceLabel: String): Stri
     val isGateway = device.type.equals("Router", ignoreCase = true) || device.ip.endsWith(".1")
     if (isGateway) return "Wi-Fi Router"
 
-    val prefix = device.mac.uppercase().replace("-", ":").take(8)
-    val vendor = when {
-        prefix.startsWith("00:1C:B3") || prefix.startsWith("3C:15:C2") ||
-            prefix.startsWith("A4:83:E7") || prefix.startsWith("F0:18:98") ||
-            prefix.startsWith("DC:A9:04") || prefix.startsWith("28:CF:E9") ||
-            prefix.startsWith("F8:FF:C2") || prefix.startsWith("D0:D2:B0") -> "Apple iPhone"
-        prefix.startsWith("00:1A:8A") || prefix.startsWith("50:01:BB") ||
-            prefix.startsWith("8C:77:12") || prefix.startsWith("CC:07:AB") ||
-            prefix.startsWith("F4:09:D8") || prefix.startsWith("B4:3A:28") -> "Samsung Galaxy"
-        prefix.startsWith("28:6C:07") || prefix.startsWith("64:CC:2E") ||
-            prefix.startsWith("F8:A4:5F") || prefix.startsWith("34:CE:00") -> "Xiaomi Phone"
-        prefix.startsWith("00:E0:FC") || prefix.startsWith("48:46:FB") ||
-            prefix.startsWith("88:CE:FA") -> "Huawei Device"
-        prefix.startsWith("50:C7:BF") || prefix.startsWith("C0:25:E9") ||
-            prefix.startsWith("98:DA:C4") -> "TP-Link Device"
-        prefix.startsWith("3C:5A:B4") || prefix.startsWith("F4:F5:D8") -> "Google Pixel"
-        prefix.startsWith("AC:15:A2") || prefix.startsWith("C8:3A:35") -> "Tenda Router"
-        else -> null
-    }
-    if (vendor != null) return vendor
-
     val hostNum = device.ip.substringAfterLast(".", "0")
     return when (device.type.lowercase()) {
         "mobile", "phone" -> "Smartphone #$hostNum"
         "laptop" -> "Laptop / PC #$hostNum"
         "desktop", "pc" -> "Desktop PC #$hostNum"
         "router" -> "Wi-Fi Router"
-        else -> "Network Device #$hostNum"
+        else -> "Wi-Fi Device #$hostNum"
     }
 }
 
