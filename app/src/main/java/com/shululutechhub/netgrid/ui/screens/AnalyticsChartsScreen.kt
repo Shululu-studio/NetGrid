@@ -3,7 +3,7 @@ package com.shululutechhub.netgrid.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,79 +14,87 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shululutechhub.netgrid.ui.theme.*
 import com.shululutechhub.netgrid.viewmodel.NetGridUiState
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private data class CandlePoint(
-    val label: String,
-    val open: Float,
-    val high: Float,
-    val low: Float,
-    val close: Float,
-    val volume: Float
-)
+private enum class WaveMetricTab(val label: String) {
+    Signal("Signal"),
+    Throughput("Throughput"),
+    Latency("Latency")
+}
 
 @Composable
 fun AnalyticsScreen(state: NetGridUiState) {
-    val candles = remember(state.speedHistory) {
+    var selectedTab by remember { mutableStateOf(WaveMetricTab.Signal) }
+
+    val rssiBase = state.wifiFactors.rssiDbm.takeIf { it < 0 }?.toFloat() ?: -46f
+    val signalPoints = remember(rssiBase) {
+        listOf(
+            rssiBase - 2f, rssiBase - 1f, rssiBase - 2f, rssiBase,
+            rssiBase + 1f, rssiBase - 1f, rssiBase, rssiBase + 2f,
+            rssiBase + 1f, rssiBase - 1f, rssiBase + 2f, rssiBase + 1f
+        )
+    }
+
+    val throughputPoints = remember(state.speedHistory, state.lastSpeedResult) {
         if (state.speedHistory.size >= 4) {
-            val rev = state.speedHistory.reversed()
-            rev.mapIndexed { idx, item ->
-                val prev = if (idx > 0) rev[idx - 1].downloadMbps.toFloat() else (item.downloadMbps.toFloat() * 0.92f)
-                val close = item.downloadMbps.toFloat().coerceAtLeast(1f)
-                val open = prev.coerceAtLeast(1f)
-                val high = maxOf(open, close) * 1.12f
-                val low = (minOf(open, close) * 0.88f).coerceAtLeast(0.5f)
-                val label = item.timestamp.take(5).ifBlank { "T${idx + 1}" }
-                CandlePoint(label, open, high, low, close, (item.uploadMbps.toFloat() + close * 0.35f))
-            }
+            state.speedHistory.reversed().map { it.downloadMbps.toFloat().coerceAtLeast(1f) }
         } else {
+            val base = state.lastSpeedResult?.downloadMbps?.toFloat()?.takeIf { it > 0f } ?: 38f
             listOf(
-                CandlePoint("11-30", 32.0f, 38.5f, 29.0f, 33.5f, 18f),
-                CandlePoint("12-01", 33.5f, 39.0f, 31.0f, 32.0f, 16f),
-                CandlePoint("12-02", 32.0f, 36.5f, 30.0f, 34.0f, 20f),
-                CandlePoint("12-03", 34.0f, 37.5f, 31.5f, 33.0f, 15f),
-                CandlePoint("12-04", 33.0f, 40.0f, 32.0f, 37.5f, 28f),
-                CandlePoint("12-05", 37.5f, 41.0f, 34.0f, 35.0f, 24f),
-                CandlePoint("12-06", 35.0f, 39.5f, 30.0f, 31.0f, 14f),
-                CandlePoint("12-07", 31.0f, 34.0f, 28.0f, 30.5f, 12f),
-                CandlePoint("12-08", 30.5f, 33.5f, 27.0f, 29.0f, 11f),
-                CandlePoint("12-09", 29.0f, 32.0f, 26.5f, 28.5f, 10f),
-                CandlePoint("12-10", 28.5f, 31.5f, 25.5f, 29.5f, 15f),
-                CandlePoint("12-11", 29.5f, 35.0f, 27.0f, 32.5f, 22f),
-                CandlePoint("12-12", 32.5f, 37.0f, 29.5f, 31.0f, 26f),
-                CandlePoint("12-13", 31.0f, 34.0f, 28.0f, 29.8f, 13f),
-                CandlePoint("12-14", 29.8f, 33.0f, 27.5f, 31.5f, 17f),
-                CandlePoint("12-15", 31.5f, 35.5f, 28.5f, 32.0f, 19f),
-                CandlePoint("12-16", 32.0f, 36.0f, 29.0f, 33.0f, 23f),
-                CandlePoint("12-17", 33.0f, 35.5f, 30.5f, 31.5f, 18f),
-                CandlePoint("12-18", 31.5f, 41.0f, 31.0f, 38.5f, 34f),
-                CandlePoint("12-19", 38.5f, 42.0f, 36.0f, 39.5f, 30f),
-                CandlePoint("12-20", 39.5f, 43.0f, 36.5f, 37.0f, 27f),
-                CandlePoint("12-21", 37.0f, 41.5f, 35.0f, 38.0f, 29f),
-                CandlePoint("12-22", 38.0f, 41.0f, 36.0f, 39.5f, 31f),
-                CandlePoint("12-23", 39.5f, 42.5f, 37.0f, 38.5f, 35f),
-                CandlePoint("12-24", 38.5f, 45.0f, 37.5f, 43.0f, 42f),
-                CandlePoint("12-25", 43.0f, 46.0f, 39.5f, 41.0f, 38f)
+                base * 0.72f, base * 0.80f, base * 0.76f, base * 0.88f,
+                base * 0.94f, base * 0.86f, base * 0.98f, base * 1.05f,
+                base * 0.96f, base * 1.02f, base * 0.99f, base
             )
         }
     }
 
-    var selectedIndex by remember(candles) { mutableIntStateOf((candles.size / 2).coerceIn(0, candles.lastIndex)) }
-    val selected = candles[selectedIndex.coerceIn(0, candles.lastIndex)]
+    val latencyPoints = remember(state.speedHistory, state.lastSpeedResult) {
+        if (state.speedHistory.size >= 4) {
+            state.speedHistory.reversed().map { it.pingMs.toFloat().coerceAtLeast(1f) }
+        } else {
+            val base = state.lastSpeedResult?.pingMs?.toFloat()?.takeIf { it > 0f } ?: 14f
+            listOf(
+                base + 4f, base + 2f, base + 3f, base + 1f,
+                base + 2f, base, base + 1f, base - 1f,
+                base + 1f, base, base - 1f, base
+            ).map { it.coerceAtLeast(1f) }
+        }
+    }
+
+    val activePoints = when (selectedTab) {
+        WaveMetricTab.Signal -> signalPoints
+        WaveMetricTab.Throughput -> throughputPoints
+        WaveMetricTab.Latency -> latencyPoints
+    }
+
+    val waveColor = when (selectedTab) {
+        WaveMetricTab.Signal -> NgQualityGood
+        WaveMetricTab.Throughput -> NgQualityExcellent
+        WaveMetricTab.Latency -> NgCyanAccent
+    }
+
+    val headlineValue = when (selectedTab) {
+        WaveMetricTab.Signal -> "${rssiBase.roundToInt()} dBm"
+        WaveMetricTab.Throughput -> "${format1(throughputPoints.last())} Mbps"
+        WaveMetricTab.Latency -> "${latencyPoints.last().roundToInt()} ms"
+    }
+
+    val unitSuffix = when (selectedTab) {
+        WaveMetricTab.Signal -> " dBm"
+        WaveMetricTab.Throughput -> "M"
+        WaveMetricTab.Latency -> "ms"
+    }
 
     val devices = state.devices
     val mobileCount = devices.count { it.type.equals("Mobile", true) || it.type.equals("Phone", true) }
@@ -102,7 +110,7 @@ fun AnalyticsScreen(state: NetGridUiState) {
                 Triple("Mobile", mobileCount, NgQualityExcellent),
                 Triple("Laptop", laptopCount, NgCyanAccent),
                 Triple("Desktop", desktopCount, NgQualityGood),
-                Triple("IoT", iotCount, NgQualityWeak),
+                Triple("IoT", iotCount, NgQualityFair),
                 Triple("Blocked", blockedCount, NgQualityPoor)
             )
         } else {
@@ -110,7 +118,7 @@ fun AnalyticsScreen(state: NetGridUiState) {
                 Triple("Mobile", 2, NgQualityExcellent),
                 Triple("Laptop", 1, NgCyanAccent),
                 Triple("Desktop", 1, NgQualityGood),
-                Triple("IoT", 1, NgQualityWeak),
+                Triple("IoT", 1, NgQualityFair),
                 Triple("Blocked", 0, NgQualityPoor)
             )
         }
@@ -136,185 +144,156 @@ fun AnalyticsScreen(state: NetGridUiState) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "Speed Trend",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = NgTextPrimary
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(NgElevated)
+                            .padding(4.dp)
+                    ) {
+                        WaveMetricTab.entries.forEach { tab ->
+                            val selected = tab == selectedTab
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) NgBackground else Color.Transparent)
+                                    .clickable { selectedTab = tab }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = tab.label,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) NgQualityExcellent else NgTextSecondary
+                                )
+                            }
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OhlcStat("O:", "${format1(selected.open)}M")
-                        OhlcStat("H:", "${format1(selected.high)}M")
-                        OhlcStat("L:", "${format1(selected.low)}M")
-                        OhlcStat("C:", "${format1(selected.close)}M")
+                        Column {
+                            Text(
+                                text = state.wifiFactors.ssid,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = NgTextPrimary
+                            )
+                            Text(
+                                text = "${state.wifiFactors.band} • ${if (state.ispInfo.isOnline) "CONNECTED" else "OFFLINE"}",
+                                fontSize = 11.sp,
+                                color = if (state.ispInfo.isOnline) NgQualityGood else NgTextMuted,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = headlineValue,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = waveColor
+                        )
                     }
 
-                    Text(
-                        text = "MA(5)",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = NgQualityWeak
-                    )
-
-                    val maxVal = (candles.maxOfOrNull { it.high } ?: 50f) * 1.08f
-                    val minVal = ((candles.minOfOrNull { it.low } ?: 10f) * 0.90f).coerceAtLeast(0f)
+                    val rawMax = activePoints.maxOrNull() ?: 100f
+                    val rawMin = activePoints.minOrNull() ?: 0f
+                    val pad = ((rawMax - rawMin) * 0.25f).coerceAtLeast(4f)
+                    val maxVal = if (selectedTab == WaveMetricTab.Signal) -20f else rawMax + pad
+                    val minVal = if (selectedTab == WaveMetricTab.Signal) -90f else (rawMin - pad).coerceAtLeast(0f)
                     val span = (maxVal - minVal).coerceAtLeast(1f)
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(210.dp)
+                            .height(190.dp)
                     ) {
                         Canvas(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .pointerInput(candles) {
-                                    detectTapGestures { offset ->
-                                        val step = size.width / candles.size.coerceAtLeast(1)
-                                        val idx = (offset.x / step).toInt().coerceIn(0, candles.lastIndex)
-                                        selectedIndex = idx
+                        ) {
+                            val w = size.width
+                            val h = size.height
+
+                            for (i in 0..4) {
+                                val gy = (h * i) / 4f
+                                drawLine(
+                                    color = NgBorder.copy(alpha = 0.55f),
+                                    start = Offset(0f, gy),
+                                    end = Offset(w, gy),
+                                    strokeWidth = 1.2f
+                                )
+                            }
+
+                            if (activePoints.size >= 2) {
+                                val stepX = w / (activePoints.size - 1)
+                                val pts = activePoints.mapIndexed { idx, value ->
+                                    val clamped = value.coerceIn(minVal, maxVal)
+                                    val x = idx * stepX
+                                    val y = h - ((clamped - minVal) / span) * h
+                                    Offset(x, y)
+                                }
+
+                                val linePath = Path().apply {
+                                    moveTo(pts.first().x, pts.first().y)
+                                    for (i in 0 until pts.lastIndex) {
+                                        val p0 = pts[i]
+                                        val p1 = pts[i + 1]
+                                        val midX = (p0.x + p1.x) / 2f
+                                        cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
                                     }
                                 }
-                        ) {
-                            val count = candles.size.coerceAtLeast(1)
-                            val stepX = size.width / count
-                            val candleAreaH = size.height * 0.74f
-                            val volumeTopY = size.height * 0.79f
-                            val volumeMaxH = size.height * 0.21f
-                            val maxVol = (candles.maxOfOrNull { it.volume } ?: 10f).coerceAtLeast(1f)
 
-                            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-
-                            for (i in 0..3) {
-                                val gy = (candleAreaH * i) / 3f
-                                drawLine(
-                                    color = NgBorder.copy(alpha = 0.65f),
-                                    start = Offset(0f, gy),
-                                    end = Offset(size.width, gy),
-                                    strokeWidth = 1.2f,
-                                    pathEffect = dashEffect
-                                )
-                            }
-
-                            val maPath = Path()
-                            var selectedMaPoint = Offset.Zero
-
-                            candles.forEachIndexed { idx, c ->
-                                val cx = idx * stepX + stepX / 2f
-                                val yHigh = candleAreaH - ((c.high - minVal) / span) * candleAreaH
-                                val yLow = candleAreaH - ((c.low - minVal) / span) * candleAreaH
-                                val yOpen = candleAreaH - ((c.open - minVal) / span) * candleAreaH
-                                val yClose = candleAreaH - ((c.close - minVal) / span) * candleAreaH
-
-                                val isUp = c.close >= c.open
-                                val color = if (isUp) NgQualityGood else NgQualityPoor
-
-                                drawLine(
-                                    color = color,
-                                    start = Offset(cx, yHigh),
-                                    end = Offset(cx, yLow),
-                                    strokeWidth = 2.2f
-                                )
-
-                                val bodyW = (stepX * 0.56f).coerceIn(4f, 13f)
-                                val top = minOf(yOpen, yClose)
-                                val bodyH = abs(yClose - yOpen).coerceAtLeast(4f)
-                                drawRoundRect(
-                                    color = color,
-                                    topLeft = Offset(cx - bodyW / 2f, top),
-                                    size = Size(bodyW, bodyH),
-                                    cornerRadius = CornerRadius(2f, 2f)
-                                )
-
-                                val barH = (c.volume / maxVol) * volumeMaxH
-                                drawRoundRect(
-                                    color = NgQualityExcellent.copy(alpha = 0.7f),
-                                    topLeft = Offset(cx - bodyW / 2f, volumeTopY + (volumeMaxH - barH)),
-                                    size = Size(bodyW, barH),
-                                    cornerRadius = CornerRadius(2f, 2f)
-                                )
-
-                                val startWindow = (idx - 4).coerceAtLeast(0)
-                                val maVal = candles.subList(startWindow, idx + 1).map { it.close }.average().toFloat()
-                                val maY = candleAreaH - ((maVal - minVal) / span) * candleAreaH
-
-                                if (idx == 0) maPath.moveTo(cx, maY) else maPath.lineTo(cx, maY)
-                                if (idx == selectedIndex) {
-                                    selectedMaPoint = Offset(cx, maY)
+                                val fillPath = Path().apply {
+                                    addPath(linePath)
+                                    lineTo(pts.last().x, h)
+                                    lineTo(pts.first().x, h)
+                                    close()
                                 }
+
+                                drawPath(
+                                    path = fillPath,
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            waveColor.copy(alpha = 0.42f),
+                                            waveColor.copy(alpha = 0.03f)
+                                        ),
+                                        startY = 0f,
+                                        endY = h
+                                    )
+                                )
+
+                                drawPath(
+                                    path = linePath,
+                                    color = waveColor,
+                                    style = Stroke(width = 3.5f, cap = StrokeCap.Round)
+                                )
                             }
-
-                            val selX = selectedIndex * stepX + stepX / 2f
-                            drawLine(
-                                color = NgTextMuted.copy(alpha = 0.7f),
-                                start = Offset(selX, 0f),
-                                end = Offset(selX, size.height),
-                                strokeWidth = 1.5f,
-                                pathEffect = dashEffect
-                            )
-
-                            drawPath(
-                                path = maPath,
-                                color = NgQualityWeak,
-                                style = Stroke(width = 3f, cap = StrokeCap.Round)
-                            )
-
-                            drawCircle(
-                                color = NgTextPrimary,
-                                radius = 5f,
-                                center = selectedMaPoint
-                            )
                         }
 
                         Spacer(Modifier.width(8.dp))
 
                         Column(
                             modifier = Modifier
-                                .width(44.dp)
-                                .fillMaxHeight()
-                                .padding(bottom = 44.dp),
+                                .width(46.dp)
+                                .fillMaxHeight(),
                             verticalArrangement = Arrangement.SpaceBetween,
                             horizontalAlignment = Alignment.End
                         ) {
-                            for (i in 0..3) {
-                                val v = maxVal - (span * i / 3f)
+                            for (i in 0..4) {
+                                val v = maxVal - (span * i / 4f)
                                 Text(
-                                    text = "${format1(v)}M",
+                                    text = "${v.roundToInt()}$unitSuffix",
                                     fontSize = 10.sp,
                                     color = NgTextMuted
                                 )
                             }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(end = 52.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        val labelIndices = listOf(
-                            0,
-                            (candles.size * 0.25).toInt(),
-                            selectedIndex,
-                            (candles.size * 0.75).toInt(),
-                            candles.lastIndex
-                        ).distinct().sorted()
-
-                        labelIndices.forEach { idx ->
-                            Text(
-                                text = candles[idx].label,
-                                fontSize = 10.sp,
-                                color = if (idx == selectedIndex) NgTextPrimary else NgTextMuted,
-                                fontWeight = if (idx == selectedIndex) FontWeight.Bold else FontWeight.Normal
-                            )
                         }
                     }
                 }
@@ -389,7 +368,7 @@ fun AnalyticsScreen(state: NetGridUiState) {
                         }
 
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            donutSlices.forEach { (name, _, color) ->
+                            donutSlices.forEach { (name, count, color) ->
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -401,7 +380,7 @@ fun AnalyticsScreen(state: NetGridUiState) {
                                             .background(color)
                                     )
                                     Text(
-                                        text = name,
+                                        text = "$name ($count)",
                                         fontSize = 13.sp,
                                         color = NgTextPrimary,
                                         fontWeight = FontWeight.Medium
@@ -413,14 +392,6 @@ fun AnalyticsScreen(state: NetGridUiState) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun OhlcStat(label: String, value: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(label, fontSize = 11.sp, color = NgTextMuted)
-        Text(value, fontSize = 11.sp, color = NgTextSecondary, fontWeight = FontWeight.Medium)
     }
 }
 
