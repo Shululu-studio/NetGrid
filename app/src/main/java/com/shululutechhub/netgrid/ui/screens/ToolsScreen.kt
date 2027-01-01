@@ -7,6 +7,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,7 +21,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,29 +38,31 @@ import kotlin.math.roundToInt
 @Composable
 fun ToolsScreen(state: NetGridUiState) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
-    // DNS Tester state
+    // DNS Tester
     var dnsTesting by remember { mutableStateOf(false) }
     var dnsResults by remember { mutableStateOf<List<DnsBenchmarkItem>>(emptyList()) }
 
-    // Continuous Ping state
+    // Continuous Ping
     var pingTarget by remember { mutableStateOf("8.8.8.8") }
     var isPinging by remember { mutableStateOf(false) }
     var pingSamples by remember { mutableStateOf<List<PingSample>>(emptyList()) }
 
-    // DNS Lookup state
+    // DNS Lookup
     var lookupDomain by remember { mutableStateOf("google.com") }
     var lookupType by remember { mutableStateOf("A") }
     var isLookingUp by remember { mutableStateOf(false) }
     var lookupResult by remember { mutableStateOf<DnsLookupResult?>(null) }
+    var copiedNotice by remember { mutableStateOf(false) }
 
     LaunchedEffect(isPinging, pingTarget) {
         if (!isPinging) return@LaunchedEffect
-        var seq = 1
+        var seq = (pingSamples.lastOrNull()?.seq ?: 0) + 1
         while (isActive && isPinging) {
             val sample = pingTargetOnce(pingTarget, seq)
-            pingSamples = (pingSamples + sample).takeLast(30)
+            pingSamples = (pingSamples + sample).takeLast(35)
             seq++
             delay(1000L)
         }
@@ -77,7 +84,7 @@ fun ToolsScreen(state: NetGridUiState) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(vertical = 12.dp)
     ) {
-        // 1. DNS TESTER
+        // 1. DNS TESTER (with Speed Bar + Router DNS)
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -89,44 +96,74 @@ fun ToolsScreen(state: NetGridUiState) {
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("DNS Tester", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
-                    Text("Benchmark popular DNS servers to find the fastest response.", fontSize = 12.sp, color = NgTextMuted)
+                    Text("DNS Speed Benchmark", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
+                    Text("Compare Cloudflare, Google, Quad9, OpenDNS & your Router DNS.", fontSize = 12.sp, color = NgTextMuted)
 
                     if (dnsResults.isNotEmpty()) {
+                        val maxLatency = (dnsResults.filter { it.reachable }.maxOfOrNull { it.latencyMs } ?: 100).coerceAtLeast(40)
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             dnsResults.forEachIndexed { idx, item ->
                                 val isFastest = idx == 0 && item.reachable
-                                Row(
+                                val barColor = when {
+                                    !item.reachable -> NgQualityPoor
+                                    item.latencyMs < 40 -> NgQualityGood
+                                    item.latencyMs < 90 -> NgQualityFair
+                                    else -> NgQualityPoor
+                                }
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .background(NgElevated)
                                         .padding(horizontal = 12.dp, vertical = 9.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(item.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = NgTextPrimary)
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(item.ip, fontSize = 11.sp, color = NgTextMuted)
-                                        if (isFastest) {
-                                            Spacer(Modifier.width(8.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(NgQualityGood.copy(alpha = 0.2f))
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                                            ) {
-                                                Text("FASTEST", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = NgQualityGood)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(item.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(item.ip, fontSize = 11.sp, color = NgTextMuted)
+                                            if (isFastest) {
+                                                Spacer(Modifier.width(8.dp))
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(NgQualityGood.copy(alpha = 0.2f))
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text("FASTEST", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = NgQualityGood)
+                                                }
                                             }
                                         }
+                                        Text(
+                                            text = if (item.reachable) "${item.latencyMs} ms" else "Timeout",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = barColor
+                                        )
                                     }
-                                    Text(
-                                        text = if (item.reachable) "${item.latencyMs} ms" else "Timeout",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (!item.reachable) NgQualityPoor else if (item.latencyMs < 50) NgQualityGood else NgQualityFair
-                                    )
+                                    val fraction = if (item.reachable) {
+                                        (item.latencyMs.toFloat() / maxLatency.toFloat()).coerceIn(0.12f, 1f)
+                                    } else 1f
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(NgBackground)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(fraction)
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(barColor)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -137,7 +174,7 @@ fun ToolsScreen(state: NetGridUiState) {
                             if (!dnsTesting) {
                                 scope.launch {
                                     dnsTesting = true
-                                    dnsResults = runDnsBenchmark()
+                                    dnsResults = runDnsBenchmark(state.wifiFactors.gatewayIp)
                                     dnsTesting = false
                                 }
                             }
@@ -148,7 +185,7 @@ fun ToolsScreen(state: NetGridUiState) {
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B82F6))
                     ) {
                         Text(
-                            text = if (dnsTesting) "Testing DNS Servers..." else "Run DNS Test",
+                            text = if (dnsTesting) "Testing DNS Servers..." else "Run DNS Benchmark",
                             fontWeight = FontWeight.Bold,
                             color = Color.White
                         )
@@ -157,7 +194,7 @@ fun ToolsScreen(state: NetGridUiState) {
             }
         }
 
-        // 2. CONTINUOUS PING MONITORING
+        // 2. CONTINUOUS PING MONITOR (Wave + Live Logs + Reset)
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -175,12 +212,22 @@ fun ToolsScreen(state: NetGridUiState) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Continuous Ping Monitor", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
-                        Text(
-                            text = if (isPinging) "LIVE" else "IDLE",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isPinging) NgQualityGood else NgTextMuted
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = if (isPinging) "LIVE" else "IDLE",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isPinging) NgQualityGood else NgTextMuted
+                            )
+                            if (pingSamples.isNotEmpty() && !isPinging) {
+                                IconButton(
+                                    onClick = { pingSamples = emptyList() },
+                                    modifier = Modifier.size(24.dp)
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Reset", tint = NgTextMuted, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
                     }
 
                     OutlinedTextField(
@@ -203,21 +250,20 @@ fun ToolsScreen(state: NetGridUiState) {
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(if (pingTarget == t) NgQualityExcellent.copy(alpha = 0.22f) else NgElevated)
+                                    .background(if (pingTarget == t) Color(0xFF3B82F6) else NgElevated)
                                     .clickable { if (!isPinging) pingTarget = t }
                                     .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
                                 Text(
                                     text = if (t == state.wifiFactors.gatewayIp) "Router" else t,
                                     fontSize = 11.sp,
-                                    color = if (pingTarget == t) NgQualityExcellent else NgTextSecondary,
+                                    color = if (pingTarget == t) Color.White else NgTextSecondary,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
                     }
 
-                    // Live Ping Wave
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -229,7 +275,7 @@ fun ToolsScreen(state: NetGridUiState) {
                         if (pingSamples.size < 2) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = if (isPinging) "Collecting ping samples..." else "Tap Start Ping to monitor live latency",
+                                    text = if (isPinging) "Collecting ping samples..." else "Tap Start Continuous Ping to monitor live latency",
                                     fontSize = 12.sp,
                                     color = NgTextMuted
                                 )
@@ -257,12 +303,7 @@ fun ToolsScreen(state: NetGridUiState) {
                                     lineTo(pts.first().x, h)
                                     close()
                                 }
-                                drawPath(
-                                    path = fill,
-                                    brush = Brush.verticalGradient(
-                                        listOf(NgCyanAccent.copy(alpha = 0.35f), Color.Transparent)
-                                    )
-                                )
+                                drawPath(fill, Brush.verticalGradient(listOf(NgCyanAccent.copy(alpha = 0.35f), Color.Transparent)))
                                 drawPath(path, NgCyanAccent, style = Stroke(width = 3f, cap = StrokeCap.Round))
                             }
                         }
@@ -276,6 +317,26 @@ fun ToolsScreen(state: NetGridUiState) {
                         PingStatChip("Avg", "$avgPing ms", NgQualityExcellent)
                         PingStatChip("Max", "$maxPing ms", NgQualityFair)
                         PingStatChip("Loss", "$lossPct%", if (lossPct > 0) NgQualityPoor else NgTextSecondary)
+                    }
+
+                    if (pingSamples.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(NgBackground)
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            pingSamples.takeLast(4).reversed().forEach { s ->
+                                Text(
+                                    text = if (s.success) "seq=${s.seq}  reply from $pingTarget  time=${s.latencyMs} ms"
+                                    else "seq=${s.seq}  request timed out ($pingTarget)",
+                                    fontSize = 11.sp,
+                                    color = if (s.success) NgQualityGood else NgQualityPoor
+                                )
+                            }
+                        }
                     }
 
                     Button(
@@ -306,7 +367,7 @@ fun ToolsScreen(state: NetGridUiState) {
             }
         }
 
-        // 3. DNS LOOKUP
+        // 3. DNS LOOKUP (Quick Domains + All Record Types + Copy)
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -320,6 +381,20 @@ fun ToolsScreen(state: NetGridUiState) {
                 ) {
                     Text("DNS Lookup", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
 
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("google.com", "cloudflare.com", "github.com").forEach { preset ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (lookupDomain == preset) Color(0xFF3B82F6) else NgElevated)
+                                    .clickable { lookupDomain = preset; copiedNotice = false }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(preset, fontSize = 11.sp, color = if (lookupDomain == preset) Color.White else NgTextSecondary)
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -327,7 +402,7 @@ fun ToolsScreen(state: NetGridUiState) {
                     ) {
                         OutlinedTextField(
                             value = lookupDomain,
-                            onValueChange = { lookupDomain = it },
+                            onValueChange = { lookupDomain = it; copiedNotice = false },
                             placeholder = { Text("google.com", color = NgTextMuted, fontSize = 13.sp) },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
@@ -338,6 +413,7 @@ fun ToolsScreen(state: NetGridUiState) {
                                 if (!isLookingUp) {
                                     scope.launch {
                                         isLookingUp = true
+                                        copiedNotice = false
                                         lookupResult = runDnsLookup(lookupDomain, lookupType)
                                         isLookingUp = false
                                     }
@@ -352,22 +428,17 @@ fun ToolsScreen(state: NetGridUiState) {
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("A", "AAAA", "CNAME", "MX", "NS").forEach { type ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("A", "AAAA", "CNAME", "MX", "TXT", "NS").forEach { type ->
                             val selected = lookupType == type
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (selected) Color(0xFF3B82F6) else NgElevated)
                                     .clickable { lookupType = type }
-                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
-                                Text(
-                                    text = type,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (selected) Color.White else NgTextSecondary
-                                )
+                                Text(type, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else NgTextSecondary)
                             }
                         }
                     }
@@ -381,17 +452,37 @@ fun ToolsScreen(state: NetGridUiState) {
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = "${res.domain} (${res.recordType}) • ${res.latencyMs} ms",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = NgQualityExcellent
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${res.domain} (${res.recordType}) • ${res.latencyMs} ms",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NgQualityExcellent
+                                )
+                                if (res.records.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(res.records.joinToString("\n")))
+                                            copiedNotice = true
+                                        },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = NgTextSecondary, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
                             if (res.error != null) {
                                 Text(res.error, fontSize = 12.sp, color = NgQualityPoor)
                             } else {
                                 res.records.forEach { rec ->
                                     Text("• $rec", fontSize = 12.sp, color = NgTextPrimary)
+                                }
+                                if (copiedNotice) {
+                                    Text("Copied to clipboard.", fontSize = 11.sp, color = NgQualityGood)
                                 }
                             }
                         }
