@@ -16,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,75 +30,60 @@ import androidx.compose.ui.unit.sp
 import com.shululutechhub.netgrid.models.LanDevice
 import com.shululutechhub.netgrid.models.NetworkQualityTier
 import com.shululutechhub.netgrid.ui.theme.*
+import com.shululutechhub.netgrid.utils.ColorfulPhoneIcon
+import com.shululutechhub.netgrid.utils.FastComSpeedResult
+import com.shululutechhub.netgrid.utils.resolveFriendlyDeviceName
+import com.shululutechhub.netgrid.utils.runFastComSpeedTest
 import com.shululutechhub.netgrid.viewmodel.NetGridUiState
-
-private val ipOnlyRegex = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
-
-internal fun resolveFriendlyDeviceName(device: LanDevice, localDeviceLabel: String): String {
-    val raw = device.name.trim()
-    val isMe = device.mac == "LOCAL-PHONE" || raw.equals("This Phone", ignoreCase = true)
-    if (isMe) {
-        return localDeviceLabel.ifBlank { Build.MODEL ?: "This Phone" }
-    }
-
-    val isGenericOrIp = raw.isBlank() ||
-        raw == device.ip ||
-        ipOnlyRegex.matches(raw) ||
-        raw.startsWith("Device ", ignoreCase = true) ||
-        raw.startsWith("Unknown", ignoreCase = true) ||
-        raw.startsWith("Host ", ignoreCase = true)
-
-    if (!isGenericOrIp) {
-        return raw
-    }
-
-    val isGateway = device.type.equals("Router", ignoreCase = true) || device.ip.endsWith(".1")
-    if (isGateway) return "Wi-Fi Router"
-
-    val prefix = device.mac.uppercase().replace("-", ":").take(8)
-    val vendor = when {
-        prefix.startsWith("00:1C:B3") || prefix.startsWith("3C:15:C2") ||
-            prefix.startsWith("A4:83:E7") || prefix.startsWith("F0:18:98") ||
-            prefix.startsWith("DC:A9:04") || prefix.startsWith("28:CF:E9") -> "Apple iPhone"
-        prefix.startsWith("00:1A:8A") || prefix.startsWith("50:01:BB") ||
-            prefix.startsWith("8C:77:12") || prefix.startsWith("CC:07:AB") ||
-            prefix.startsWith("F4:09:D8") -> "Samsung Galaxy"
-        prefix.startsWith("28:6C:07") || prefix.startsWith("64:CC:2E") ||
-            prefix.startsWith("F8:A4:5F") -> "Xiaomi Phone"
-        prefix.startsWith("00:E0:FC") || prefix.startsWith("48:46:FB") ||
-            prefix.startsWith("88:CE:FA") -> "Huawei Device"
-        prefix.startsWith("50:C7:BF") || prefix.startsWith("C0:25:E9") ||
-            prefix.startsWith("98:DA:C4") -> "TP-Link Device"
-        prefix.startsWith("3C:5A:B4") || prefix.startsWith("F4:F5:D8") -> "Google Pixel"
-        prefix.startsWith("B8:27:EB") || prefix.startsWith("DC:A6:32") -> "Raspberry Pi"
-        else -> null
-    }
-
-    if (vendor != null) return vendor
-
-    val hostNum = device.ip.substringAfterLast(".", "0")
-    return when (device.type.lowercase()) {
-        "mobile", "phone" -> "Smartphone #$hostNum"
-        "laptop" -> "Laptop #$hostNum"
-        "desktop", "pc" -> "Desktop PC #$hostNum"
-        "router" -> "Wi-Fi Router"
-        else -> "Network Device #$hostNum"
-    }
-}
+import kotlinx.coroutines.launch
 
 @Composable
 fun OverviewScreen(
     state: NetGridUiState,
+    liveWifiSsid: String,
     onStartSpeedTest: () -> Unit
 ) {
-    val speed = state.lastSpeedResult
-    val progress = state.speedProgress
-    val isWifiConnected = state.wifiFactors.localIp.contains(".") &&
-        state.wifiFactors.ssid != "Not Connected"
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("netgrid_user_prefs", Context.MODE_PRIVATE) }
+    val localDeviceLabel = remember {
+        prefs.getString("device_label", Build.MODEL ?: "This Phone") ?: (Build.MODEL ?: "This Phone")
+    }
 
-    val activeTier = if (progress.isRunning) progress.tier
-    else if (speed != null) NetworkQualityTier.evaluateSpeed(speed.downloadMbps, speed.pingMs)
-    else if (state.ispInfo.isOnline) NetworkQualityTier.Good else NetworkQualityTier.Poor
+    var isTestingFast by remember { mutableStateOf(false) }
+    var fastPhase by remember { mutableStateOf("") }
+    var fastLiveMbps by remember { mutableDoubleStateOf(0.0) }
+    var fastLivePing by remember { mutableDoubleStateOf(0.0) }
+    var fastResult by remember { mutableStateOf<FastComSpeedResult?>(null) }
+
+    val fallbackSpeed = state.lastSpeedResult
+    val shownDownload = when {
+        isTestingFast && fastPhase == "Download" -> fastLiveMbps
+        fastResult != null -> fastResult!!.downloadMbps
+        else -> fallbackSpeed?.downloadMbps ?: 0.0
+    }
+    val shownUpload = when {
+        isTestingFast && fastPhase == "Upload" -> fastLiveMbps
+        fastResult != null -> fastResult!!.uploadMbps
+        else -> fallbackSpeed?.uploadMbps ?: 0.0
+    }
+    val shownPing = when {
+        isTestingFast -> fastLivePing
+        fastResult != null -> fastResult!!.pingMs
+        else -> fallbackSpeed?.pingMs ?: 0.0
+    }
+    val shownJitter = fastResult?.jitterMs ?: fallbackSpeed?.jitterMs ?: 0.0
+
+    val isWifiConnected = state.wifiFactors.localIp.contains(".") &&
+        liveWifiSsid != "Not Connected"
+
+    val activeTier = if (shownDownload > 0.0) {
+        NetworkQualityTier.evaluateSpeed(shownDownload, shownPing)
+    } else if (state.ispInfo.isOnline) {
+        NetworkQualityTier.Good
+    } else {
+        NetworkQualityTier.Poor
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -116,12 +100,26 @@ fun OverviewScreen(
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Text(
-                        text = "Network Topology",
-                        fontSize = 14.sp,
-                        color = NgTextPrimary,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Network Topology",
+                            fontSize = 14.sp,
+                            color = NgTextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (isWifiConnected) liveWifiSsid else state.cellularFactors.networkType,
+                            fontSize = 11.sp,
+                            color = NgQualityGood,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Spacer(Modifier.height(14.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -146,7 +144,7 @@ fun OverviewScreen(
                             modifier = Modifier
                                 .weight(0.55f)
                                 .height(2.dp)
-                                .background(activeTier.color().copy(alpha = 0.8f))
+                                .background(activeTier.color().copy(alpha = 0.85f))
                         )
 
                         if (isWifiConnected) {
@@ -170,7 +168,7 @@ fun OverviewScreen(
                                 modifier = Modifier
                                     .weight(0.55f)
                                     .height(2.dp)
-                                    .background(NgQualityGood.copy(alpha = 0.8f))
+                                    .background(NgQualityGood.copy(alpha = 0.85f))
                             )
                         }
 
@@ -179,15 +177,15 @@ fun OverviewScreen(
                                 modifier = Modifier
                                     .size(46.dp)
                                     .clip(CircleShape)
-                                    .background(NgQualityExcellent.copy(alpha = 0.18f))
+                                    .background(NgElevated)
                                     .border(1.5.dp, NgQualityExcellent, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.Smartphone, contentDescription = "Phone", tint = NgTextPrimary)
+                                ColorfulPhoneIcon(size = 28.dp)
                             }
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = Build.MODEL ?: "This Phone",
+                                text = localDeviceLabel,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = NgTextPrimary,
@@ -207,43 +205,60 @@ fun OverviewScreen(
 
         item {
             Button(
-                onClick = onStartSpeedTest,
-                enabled = !progress.isRunning,
+                onClick = {
+                    if (!isTestingFast) {
+                        scope.launch {
+                            isTestingFast = true
+                            fastPhase = "Ping"
+                            fastLiveMbps = 0.0
+                            fastLivePing = 0.0
+                            try {
+                                fastResult = runFastComSpeedTest { phase, mbps, ping ->
+                                    fastPhase = phase
+                                    fastLiveMbps = mbps
+                                    fastLivePing = ping
+                                }
+                            } finally {
+                                isTestingFast = false
+                                fastPhase = ""
+                            }
+                        }
+                    }
+                },
+                enabled = !isTestingFast,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp),
+                    .height(56.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = NgQualityExcellent,
-                    disabledContainerColor = NgQualityExcellent.copy(alpha = 0.85f)
+                    containerColor = Color(0xFF3B82F6),
+                    disabledContainerColor = Color(0xFF2563EB)
                 )
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "Start Speed Test",
+                        text = if (isTestingFast) "Testing $fastPhase..." else "Start Speed Test",
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
                         color = Color.White
                     )
-                    if (progress.isRunning) {
-                        Text(
-                            text = "Testing ${progress.phase}...",
-                            fontSize = 11.sp,
-                            color = Color.White.copy(alpha = 0.9f)
-                        )
-                    }
+                    Text(
+                        text = "Powered by ${fastResult?.engineLabel ?: "Fast.com"}",
+                        fontSize = 11.sp,
+                        color = Color.White.copy(alpha = 0.9f)
+                    )
                 }
             }
         }
 
-        if (progress.isRunning) {
+        if (isTestingFast) {
             item {
                 LinearProgressIndicator(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(3.dp)
                         .clip(RoundedCornerShape(2.dp)),
-                    color = progress.tier.color(),
+                    color = NgQualityExcellent,
                     trackColor = NgElevated
                 )
             }
@@ -257,15 +272,13 @@ fun OverviewScreen(
                 ) {
                     MetricBox(
                         title = "Download",
-                        value = if (progress.isRunning && progress.phase == "Download") "${progress.currentMbps} Mbps"
-                        else "${speed?.downloadMbps ?: 0.0} Mbps",
+                        value = "$shownDownload Mbps",
                         accent = NgQualityExcellent,
                         modifier = Modifier.weight(1f)
                     )
                     MetricBox(
                         title = "Upload",
-                        value = if (progress.isRunning && progress.phase == "Upload") "${progress.currentMbps} Mbps"
-                        else "${speed?.uploadMbps ?: 0.0} Mbps",
+                        value = "$shownUpload Mbps",
                         accent = NgQualityGood,
                         modifier = Modifier.weight(1f)
                     )
@@ -277,13 +290,13 @@ fun OverviewScreen(
                 ) {
                     MetricBox(
                         title = "Ping",
-                        value = "${if (progress.isRunning) progress.pingMs else speed?.pingMs ?: 0.0} ms",
-                        accent = NetworkQualityTier.evaluatePing(speed?.pingMs ?: progress.pingMs).color(),
+                        value = "$shownPing ms",
+                        accent = NetworkQualityTier.evaluatePing(shownPing).color(),
                         modifier = Modifier.weight(1f)
                     )
                     MetricBox(
                         title = "Jitter",
-                        value = "${speed?.jitterMs ?: 0.0} ms",
+                        value = "$shownJitter ms",
                         accent = NgTextPrimary,
                         modifier = Modifier.weight(1f)
                     )
@@ -437,7 +450,7 @@ fun DevicesScreen(
                 .fillMaxWidth()
                 .height(46.dp),
             shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = NgQualityExcellent)
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B82F6))
         ) {
             Icon(Icons.Default.Radar, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color.White)
             Spacer(Modifier.width(8.dp))
@@ -568,47 +581,60 @@ private fun DeviceCard(
                 }
             }
 
-            Text("IP: ${device.ip}  •  MAC: ${device.mac}", fontSize = 12.sp, color = NgTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = "IP: ${device.ip}  •  MAC: ${device.mac}",
+                fontSize = 12.sp,
+                color = NgTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             Text("First connected: ${device.firstSeenUtc}", fontSize = 11.sp, color = NgTextMuted)
 
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(6.dp))
 
+            // Solid Color Buttons (No Gradients)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
+                Button(
                     onClick = onPauseToggle,
-                    modifier = Modifier.weight(1f).height(34.dp),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, NgQualityFair.copy(alpha = 0.75f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NgQualityFair),
+                    modifier = Modifier.weight(1f).height(36.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFF59E0B),
+                        contentColor = Color(0xFF0D1117)
+                    ),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                 ) {
-                    Text(if (isPaused) "Resume" else "Pause", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (isPaused) "Resume" else "Pause", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
 
-                OutlinedButton(
+                Button(
                     onClick = onBlock,
-                    modifier = Modifier.weight(1f).height(34.dp),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, NgQualityPoor.copy(alpha = 0.75f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NgQualityPoor),
+                    modifier = Modifier.weight(1f).height(36.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFEF4444),
+                        contentColor = Color.White
+                    ),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                 ) {
-                    Text("Block", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Block", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
 
-                OutlinedButton(
+                Button(
                     onClick = onAdmin,
-                    modifier = Modifier.weight(1f).height(34.dp),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, NgQualityExcellent.copy(alpha = 0.75f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NgQualityExcellent),
+                    modifier = Modifier.weight(1f).height(36.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF3B82F6),
+                        contentColor = Color.White
+                    ),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                 ) {
-                    Text("Admin", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Admin", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
